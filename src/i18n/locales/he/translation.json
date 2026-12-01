@@ -284,7 +284,7 @@
       },
       "audioFeedback": {
         "label": "משוב קולי",
-        "description": "נגן צליל כשההקלטה מתחילה ומסתיימת"
+        "description": "השמעת צליל בתחילת ההקלטה וכשהטקסט מוכנס"
       },
       "outputDevice": {
         "title": "התקן פלט",
@@ -295,6 +295,19 @@
       "volume": {
         "title": "עוצמת קול",
         "description": "כוונן את עוצמת צלילי המשוב"
+      },
+      "pack": {
+        "title": "ערכת צלילים",
+        "description": "בחרו את הצלילים שמושמעים בתחילת ההקלטה וכשהטקסט מוכנס",
+        "preview": "השמעת {{pack}}",
+        "packs": {
+          "bois": "עץ",
+          "synthe": "סינתי",
+          "minimal": "מינימלי",
+          "marimba": "Marimba",
+          "pop": "Pop",
+          "custom": "מותאם אישית"
+        }
       }
     },
     "advanced": {
@@ -767,6 +780,8 @@
     "pasteFailed": "לא ניתן היה להדביק את הטקסט ביישום הפעיל.",
     "transcriptionFailedTitle": "התמלול נכשל",
     "transcriptionFailed": "ההקלטה שלך נשמרה בהיסטוריה. תמלל אותה שוב משם או בחר מודל אחר.",
+    "microphoneStalledTitle": "המיקרופון הפסיק להגיב",
+    "microphoneStalled": "לא התקבל שמע מהמיקרופון, ולכן שום דבר לא הוקלט. זה יכול לקרות עם אוזניות Bluetooth. אפשר להקליט שוב עכשיו או לבחור מיקרופון אחר.",
     "boundary": {
       "title": "משהו השתבש.",
       "reload": "טעינה מחדש"
@@ -782,7 +797,8 @@
     "transcribing": "מתמלל...",
     "processing": "מעבד...",
     "postProcessUnavailable": "הגדר מודל לעיבוד שלאחר מכן",
-    "transcriptionFailed": "התמלול נכשל"
+    "transcriptionFailed": "התמלול נכשל",
+    "microphoneStalled": "המיקרופון הפסיק להגיב"
   },
   "smartModes": {
     "sections": {

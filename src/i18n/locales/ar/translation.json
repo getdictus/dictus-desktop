@@ -262,7 +262,7 @@
       },
       "audioFeedback": {
         "label": "تنبيهات صوتية",
-        "description": "تشغيل صوت عند بدء التسجيل وتوقفه"
+        "description": "تشغيل صوت عند بدء التسجيل وعند إدراج النص"
       },
       "outputDevice": {
         "title": "جهاز الإخراج",
@@ -273,6 +273,19 @@
       "volume": {
         "title": "مستوى الصوت",
         "description": "ضبط مستوى صوت تنبيهات الصوت"
+      },
+      "pack": {
+        "title": "حزمة الأصوات",
+        "description": "اختر الأصوات التي تُشغَّل عند بدء التسجيل وعند إدراج النص",
+        "preview": "استمع إلى {{pack}}",
+        "packs": {
+          "bois": "خشب",
+          "synthe": "مُركِّب صوتي",
+          "minimal": "بسيط",
+          "marimba": "Marimba",
+          "pop": "Pop",
+          "custom": "مخصص"
+        }
       }
     },
     "advanced": {
@@ -767,6 +780,8 @@
     "pasteFailed": "تعذر لصق النص في التطبيق النشط.",
     "transcriptionFailedTitle": "فشل التفريغ النصي",
     "transcriptionFailed": "تم حفظ تسجيلك في السجل. أعد تفريغه من هناك أو اختر نموذجًا آخر.",
+    "microphoneStalledTitle": "توقف الميكروفون عن الاستجابة",
+    "microphoneStalled": "لم يصل أي صوت من الميكروفون، لذلك لم يُسجَّل شيء. قد يحدث هذا مع سماعات البلوتوث. يمكنك التسجيل مرة أخرى الآن أو اختيار ميكروفون آخر.",
     "boundary": {
       "title": "حدث خطأ ما.",
       "reload": "إعادة التحميل"
@@ -782,7 +797,8 @@
     "transcribing": "...جاري التفريغ",
     "processing": "...جاري المعالجة",
     "postProcessUnavailable": "قم بإعداد نموذج للمعالجة اللاحقة",
-    "transcriptionFailed": "فشل التفريغ النصي"
+    "transcriptionFailed": "فشل التفريغ النصي",
+    "microphoneStalled": "توقف الميكروفون عن الاستجابة"
   },
   "smartModes": {
     "sections": {

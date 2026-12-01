@@ -284,7 +284,7 @@
       },
       "audioFeedback": {
         "label": "Zvuková odezva",
-        "description": "Přehrát zvuk při zahájení a ukončení nahrávání"
+        "description": "Přehrát zvuk na začátku nahrávání a po vložení textu"
       },
       "outputDevice": {
         "title": "Výstupní zařízení",
@@ -295,6 +295,19 @@
       "volume": {
         "title": "Hlasitost",
         "description": "Upravte hlasitost zvukové odezvy"
+      },
+      "pack": {
+        "title": "Balíček zvuků",
+        "description": "Vyberte zvuky přehrávané na začátku nahrávání a po vložení textu",
+        "preview": "Přehrát {{pack}}",
+        "packs": {
+          "bois": "Dřevo",
+          "synthe": "Syntezátor",
+          "minimal": "Minimální",
+          "marimba": "Marimba",
+          "pop": "Pop",
+          "custom": "Vlastní"
+        }
       }
     },
     "advanced": {
@@ -767,6 +780,8 @@
     "pasteFailed": "Text nebylo možné vložit do aktivní aplikace.",
     "transcriptionFailedTitle": "Přepis se nezdařil",
     "transcriptionFailed": "Nahrávka je uložena v historii. Přepište ji znovu odtud nebo zvolte jiný model.",
+    "microphoneStalledTitle": "Mikrofon přestal reagovat",
+    "microphoneStalled": "Z mikrofonu nepřišel žádný zvuk, takže se nic nenahrálo. To se může stát u sluchátek Bluetooth. Můžete hned nahrávat znovu nebo zvolit jiný mikrofon.",
     "boundary": {
       "title": "Něco se pokazilo.",
       "reload": "Znovu načíst"
@@ -782,7 +797,8 @@
     "transcribing": "Přepisuji...",
     "processing": "Zpracovávám...",
     "postProcessUnavailable": "Nastavte model pro následné zpracování",
-    "transcriptionFailed": "Přepis se nezdařil"
+    "transcriptionFailed": "Přepis se nezdařil",
+    "microphoneStalled": "Mikrofon přestal reagovat"
   },
   "smartModes": {
     "sections": {

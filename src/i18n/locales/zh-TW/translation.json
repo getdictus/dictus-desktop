@@ -284,7 +284,7 @@
       },
       "audioFeedback": {
         "label": "聲音回饋",
-        "description": "錄製開始和停止時播放聲音"
+        "description": "在開始錄音和插入文字時播放聲音"
       },
       "outputDevice": {
         "title": "輸出裝置",
@@ -295,6 +295,19 @@
       "volume": {
         "title": "音量",
         "description": "調整聲音回饋的音量"
+      },
+      "pack": {
+        "title": "音效包",
+        "description": "選擇開始錄音和插入文字時播放的聲音",
+        "preview": "試聽 {{pack}}",
+        "packs": {
+          "bois": "木質",
+          "synthe": "合成器",
+          "minimal": "極簡",
+          "marimba": "Marimba",
+          "pop": "Pop",
+          "custom": "自訂"
+        }
       }
     },
     "advanced": {
@@ -767,6 +780,8 @@
     "pasteFailed": "無法將文字貼上至目前作用中的應用程式。",
     "transcriptionFailedTitle": "轉錄失敗",
     "transcriptionFailed": "錄音已儲存在歷史記錄中。請在歷史記錄中重新轉錄，或選擇其他模型。",
+    "microphoneStalledTitle": "麥克風沒有回應",
+    "microphoneStalled": "麥克風沒有傳來音訊，因此沒有錄到任何內容。使用藍牙耳機時可能發生這種情況。您現在可以重新錄音，或選擇其他麥克風。",
     "boundary": {
       "title": "發生錯誤。",
       "reload": "重新載入"
@@ -782,7 +797,8 @@
     "transcribing": "正在轉錄...",
     "processing": "處理中...",
     "postProcessUnavailable": "請設定用於後處理的模型",
-    "transcriptionFailed": "轉錄失敗"
+    "transcriptionFailed": "轉錄失敗",
+    "microphoneStalled": "麥克風沒有回應"
   },
   "smartModes": {
     "sections": {

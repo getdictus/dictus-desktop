@@ -284,7 +284,7 @@
       },
       "audioFeedback": {
         "label": "Sesli Geri Bildirim",
-        "description": "Kayıt başladığında ve bittiğinde ses çalar"
+        "description": "Kayıt başladığında ve metniniz eklendiğinde ses çal"
       },
       "outputDevice": {
         "title": "Çıkış Cihazı",
@@ -295,6 +295,19 @@
       "volume": {
         "title": "Ses Seviyesi",
         "description": "Sesli geri bildirimlerin ses seviyesini ayarlayın"
+      },
+      "pack": {
+        "title": "Ses paketi",
+        "description": "Kayıt başladığında ve metniniz eklendiğinde çalınacak sesleri seçin",
+        "preview": "{{pack}} dinle",
+        "packs": {
+          "bois": "Ahşap",
+          "synthe": "Synth",
+          "minimal": "Minimal",
+          "marimba": "Marimba",
+          "pop": "Pop",
+          "custom": "Özel"
+        }
       }
     },
     "advanced": {
@@ -767,6 +780,8 @@
     "pasteFailed": "Metin etkin uygulamaya yapıştırılamadı.",
     "transcriptionFailedTitle": "Yazıya dökme başarısız oldu",
     "transcriptionFailed": "Kaydınız geçmişte saklandı. Oradan yeniden yazıya dökün veya başka bir model seçin.",
+    "microphoneStalledTitle": "Mikrofon yanıt vermiyor",
+    "microphoneStalled": "Mikrofondan ses gelmediği için hiçbir şey kaydedilmedi. Bu, Bluetooth kulaklıklarda olabilir. Şimdi yeniden kayıt yapabilir veya başka bir mikrofon seçebilirsiniz.",
     "boundary": {
       "title": "Bir şeyler ters gitti.",
       "reload": "Yenile"
@@ -782,7 +797,8 @@
     "transcribing": "Transkribe ediliyor...",
     "processing": "İşleniyor...",
     "postProcessUnavailable": "Son işleme için bir model ayarlayın",
-    "transcriptionFailed": "Yazıya dökme başarısız"
+    "transcriptionFailed": "Yazıya dökme başarısız",
+    "microphoneStalled": "Mikrofon yanıt vermiyor"
   },
   "smartModes": {
     "sections": {

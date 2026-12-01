@@ -284,7 +284,7 @@
       },
       "audioFeedback": {
         "label": "Ljudåterkoppling",
-        "description": "Spela upp ljud när inspelningen startar och stoppar"
+        "description": "Spela ett ljud när inspelningen startar och när texten infogas"
       },
       "outputDevice": {
         "title": "Utmatningsenhet",
@@ -295,6 +295,19 @@
       "volume": {
         "title": "Volym",
         "description": "Justera volymen för ljudåterkopplingsljud"
+      },
+      "pack": {
+        "title": "Ljudpaket",
+        "description": "Välj ljuden som spelas när inspelningen startar och när texten infogas",
+        "preview": "Lyssna på {{pack}}",
+        "packs": {
+          "bois": "Trä",
+          "synthe": "Synt",
+          "minimal": "Minimal",
+          "marimba": "Marimba",
+          "pop": "Pop",
+          "custom": "Anpassad"
+        }
       }
     },
     "advanced": {
@@ -767,6 +780,8 @@
     "pasteFailed": "Texten kunde inte klistras in i det aktiva programmet.",
     "transcriptionFailedTitle": "Transkriberingen misslyckades",
     "transcriptionFailed": "Din inspelning finns sparad i historiken. Transkribera den igen därifrån eller välj en annan modell.",
+    "microphoneStalledTitle": "Mikrofonen slutade svara",
+    "microphoneStalled": "Inget ljud kom från mikrofonen, så inget spelades in. Det kan hända med Bluetooth-headset. Du kan spela in igen nu eller välja en annan mikrofon.",
     "boundary": {
       "title": "Något gick fel.",
       "reload": "Ladda om"
@@ -782,7 +797,8 @@
     "transcribing": "Transkriberar...",
     "processing": "Bearbetar...",
     "postProcessUnavailable": "Konfigurera en modell för efterbearbetning",
-    "transcriptionFailed": "Transkriberingen misslyckades"
+    "transcriptionFailed": "Transkriberingen misslyckades",
+    "microphoneStalled": "Mikrofonen slutade svara"
   },
   "smartModes": {
     "sections": {

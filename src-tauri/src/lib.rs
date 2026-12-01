@@ -42,7 +42,9 @@ use signal_hook::consts::{SIGUSR1, SIGUSR2};
 use signal_hook::iterator::Signals;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
-pub use transcription_coordinator::{TranscriptionActivity, TranscriptionCoordinator};
+pub use transcription_coordinator::{
+    DictationCancel, TranscriptionActivity, TranscriptionCoordinator,
+};
 
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Listener, Manager};
@@ -307,6 +309,9 @@ fn initialize_core_logic(app_handle: &AppHandle) {
     app_handle.manage(transcription_manager.clone());
     app_handle.manage(history_manager.clone());
     app_handle.manage(llm_manager.clone());
+
+    // Opens the feedback output now, so the first start sound does not wait for it.
+    audio_feedback::sync_with_settings(app_handle);
 
     // Note: Shortcuts are NOT initialized here.
     // The frontend is responsible for calling the `initialize_shortcuts` command
@@ -592,7 +597,7 @@ pub fn run(cli_args: CliArgs) {
             commands::audio::get_available_output_devices,
             commands::audio::set_selected_output_device,
             commands::audio::get_selected_output_device,
-            commands::audio::play_test_sound,
+            commands::audio::preview_sound_pack,
             commands::audio::check_custom_sounds,
             commands::audio::set_clamshell_microphone,
             commands::audio::get_clamshell_microphone,
@@ -744,6 +749,7 @@ pub fn run(cli_args: CliArgs) {
             // before initialize_core_logic so both the dictation pipeline and
             // the import commands can reach them.
             app.manage(Arc::new(TranscriptionActivity::new()));
+            app.manage(DictationCancel::new());
             app.manage(Arc::new(file_transcription::FileTranscriptionState::new()));
 
             initialize_core_logic(&app_handle);

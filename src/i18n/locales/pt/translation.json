@@ -284,7 +284,7 @@
       },
       "audioFeedback": {
         "label": "Feedback de Áudio",
-        "description": "Reproduzir som quando a gravação iniciar e parar"
+        "description": "Tocar um som ao iniciar a gravação e quando o seu texto é inserido"
       },
       "outputDevice": {
         "title": "Dispositivo de Saída",
@@ -295,6 +295,19 @@
       "volume": {
         "title": "Volume",
         "description": "Ajustar o volume dos sons de feedback de áudio"
+      },
+      "pack": {
+        "title": "Pacote de sons",
+        "description": "Escolha os sons tocados ao iniciar a gravação e quando o seu texto é inserido",
+        "preview": "Ouvir {{pack}}",
+        "packs": {
+          "bois": "Madeira",
+          "synthe": "Sintetizador",
+          "minimal": "Minimalista",
+          "marimba": "Marimba",
+          "pop": "Pop",
+          "custom": "Personalizado"
+        }
       }
     },
     "advanced": {
@@ -767,6 +780,8 @@
     "pasteFailed": "Não foi possível colar o texto no aplicativo ativo.",
     "transcriptionFailedTitle": "Falha na transcrição",
     "transcriptionFailed": "A sua gravação foi guardada no histórico. Transcreva-a novamente a partir daí ou escolha outro modelo.",
+    "microphoneStalledTitle": "O microfone parou de responder",
+    "microphoneStalled": "Nenhum áudio chegou do microfone, então nada foi gravado. Isso pode acontecer com fones Bluetooth. Você já pode gravar de novo ou escolher outro microfone.",
     "boundary": {
       "title": "Algo deu errado.",
       "reload": "Recarregar"
@@ -782,7 +797,8 @@
     "transcribing": "Transcrevendo...",
     "processing": "Processando...",
     "postProcessUnavailable": "Configure um modelo para o pós-processamento",
-    "transcriptionFailed": "Falha na transcrição"
+    "transcriptionFailed": "Falha na transcrição",
+    "microphoneStalled": "O microfone parou de responder"
   },
   "smartModes": {
     "sections": {
