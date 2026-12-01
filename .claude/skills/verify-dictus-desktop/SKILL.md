@@ -1,6 +1,6 @@
 ---
 name: verify-dictus-desktop
-description: Verify Dictus Desktop (Tauri 2, com.dictus.desktop) the way a user does. Tier 1 builds the debug .deb on this shared Linux machine under /tmp/dictus-gradle.lock and runs it on a private Xvfb with a private D-Bus and an empty HOME, driven by an XTEST helper. Tier 2 is the Windows VM dictus-win, tier 3 Pierre's Mac (no focus stealing), tier 4 Pierre. Use when a change to src/ or src-tauri/ has to be seen working in the real app rather than in unit tests, when a feature of features/README.md must be exercised, or when the screen map needs new captures.
+description: Verify Dictus Desktop (Tauri 2, com.dictus.desktop) the way a user does. Tier 1 builds the debug .deb on this shared Linux machine (the shared /tmp/dictus-gradle.lock held around each compile only) and runs it on a private Xvfb with a private D-Bus and an empty HOME, driven by an XTEST helper. Tier 2 is the Windows VM dictus-win, tier 3 Pierre's Mac (no focus stealing), tier 4 Pierre. Use when a change to src/ or src-tauri/ has to be seen working in the real app rather than in unit tests, when a feature of features/README.md must be exercised, or when the screen map needs new captures.
 ---
 
 # Verify Dictus Desktop
@@ -9,24 +9,24 @@ Five steps, always in this order: **Launch → Doctor → Drive → Evidence →
 
 This Linux machine is shared: Andy's Android builds, OpenBot (Xvfb `:99` and `:100`) and Pierre's own Dictus data live here. Three rules follow from that, and every helper enforces them:
 
-- **The shared lock `/tmp/dictus-gradle.lock` is held only while work runs.** `build.sh` holds it for the build alone (`flock` releases it when the build ends). `launch.sh` takes it again only while the app runs, and `cleanup.sh` releases it. A watchdog armed by Launch runs Cleanup after `DICTUS_TTL_MIN` minutes (default 20), so a run never holds the lock idle. Never wait on anything (a question, an approval, a long think) while a run is up: run `cleanup.sh` first, then wait.
+- **The shared lock `/tmp/dictus-gradle.lock` is held only while a compile runs.** Andy's Gradle and npm builds take it too. `build.sh` wraps each compile command (`bun install`, `bun run tauri build`) in its own `flock`, which releases it when that command ends. Any other compile you run by hand (`cargo build`/`test`/`clippy`, `bun run build`) gets the same: `flock /tmp/dictus-gradle.lock <command>`. Never hold it with a background holder, never across the app phase, never wait on it outside a compile. The app phase (Xvfb, D-Bus, PipeWire, the app, journeys, bench, the VM) takes the skill's own run lock `/tmp/dictus-desktop-run.lock` instead, which Gradle never takes: `launch.sh` and `vm.sh start` take it, `cleanup.sh` releases it, and a watchdog armed with it runs Cleanup after `DICTUS_TTL_MIN` minutes (default 20). Never wait on anything (a question, an approval, a long think) while a run is up: run `cleanup.sh` first, then wait.
 - **Pierre's real data is never touched.** Each run records a sha256 fingerprint of `~/.local/share/com.dictus.desktop/{history.db,settings_store.json}` (and the `.dev` identity's) before it starts and checks it again in Cleanup and Doctor.
-- **Nothing destructive goes inside `bash -c` / `sh -c` strings, loops or one-off pipelines.** `rm`, `kill`, `virsh destroy` and `snapshot-revert` live only in the committed helpers (mostly `cleanup.sh`) or run as plain top-level commands. A hand-written loop that deletes or kills something can stall on a permission prompt while the run holds the lock. If any command needs an approval, run `cleanup.sh`, stop and report. Never answer a T3 permission request yourself.
+- **Nothing destructive goes inside `bash -c` / `sh -c` strings, loops or one-off pipelines.** `rm`, `kill`, `virsh destroy` and `snapshot-revert` live only in the committed helpers (mostly `cleanup.sh`) or run as plain top-level commands. A hand-written loop that deletes or kills something can stall on a permission prompt while the run holds the run lock. If any command needs an approval, run `cleanup.sh`, stop and report. Never answer a T3 permission request yourself.
 
 ## Test tiers
 
 Pick the lowest tier that can prove the change. The PR body names the tier used and what was left to the next tier.
 
-| Tier                   | Who and where                                                     | Proves                                                                                                                                                                                                                                                                                                                                                                                                 | Does not prove                                                                                                                                                                                                          |
-| ---------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1. Linux, Xvfb         | An agent with this skill on this machine                          | The app builds, packages (.deb) and starts from an empty data dir; UI, navigation, onboarding, model download/verify/extract/load, settings persistence, the log; every screen of `features/screens.md`; a real dictation minus the shortcut and paste: CLI start/stop, recording from a virtual microphone, VAD, Parakeet V3 transcription, the History entry, scored by WER (`journey-dictation.sh`) | The global shortcut keys, paste into another app, a real microphone or sound card, sound playback, a real desktop (no window manager, no tray host, no Wayland), macOS and Windows code paths, the signed release build |
-| 2. Windows VM          | An agent, `dictus-win` on this host                               | The CI or draft installer (NSIS per user, MSI per machine) installs and starts on a clean Windows 11, the first window renders, missing-runtime crashes (#72)                                                                                                                                                                                                                                          | Audio, a real GPU, Windows on ARM, long sessions (the evaluation ISO is expired: keep runs short)                                                                                                                       |
-| 3. macOS, Pierre's Mac | An agent in a T3 thread on the Mac, macOS-specific behaviour only | Permissions (microphone, accessibility), Metal, the overlay, the menu bar, macOS paste                                                                                                                                                                                                                                                                                                                 | Anything tier 1 can prove: do it there first                                                                                                                                                                            |
-| 4. Pierre              | Pierre, in a batch test                                           | Real voice, transcription quality, the feel of shortcuts, paste and sounds in his own apps                                                                                                                                                                                                                                                                                                             | Nothing is merged before his OK                                                                                                                                                                                         |
+| Tier                   | Who and where                                                     | Proves                                                                                                                                                                                                                                                                                                                                                                                                                                                            | Does not prove                                                                                                                                                                                                                                                                             |
+| ---------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1. Linux, Xvfb         | An agent with this skill on this machine                          | The app builds, packages (.deb) and starts from an empty data dir; UI, navigation, onboarding, model download/verify/extract/load, settings persistence, the log; every screen of `features/screens.md`; a real dictation minus the shortcut: CLI start/stop, recording from a virtual microphone, VAD, Parakeet V3 transcription, the History entry, scored by WER (`journey-dictation.sh`); its paste into an xterm and a GTK entry on X11 (`journey-paste.sh`) | The global shortcut keys, paste into the user's own apps and on Wayland, a real microphone or sound card, sound playback, a tray host, a real desktop session (`--wm` gives a window manager or a nested GNOME Wayland, see below), macOS and Windows code paths, the signed release build |
+| 2. Windows VM          | An agent, `dictus-win` on this host                               | The CI or draft installer (NSIS per user, MSI per machine) installs and starts on a clean Windows 11, the first window renders, missing-runtime crashes (#72)                                                                                                                                                                                                                                                                                                     | Audio, a real GPU, Windows on ARM, long sessions (the evaluation ISO is expired: keep runs short)                                                                                                                                                                                          |
+| 3. macOS, Pierre's Mac | An agent in a T3 thread on the Mac, macOS-specific behaviour only | Permissions (microphone, accessibility), Metal, the overlay, the menu bar, macOS paste                                                                                                                                                                                                                                                                                                                                                                            | Anything tier 1 can prove: do it there first                                                                                                                                                                                                                                               |
+| 4. Pierre              | Pierre, in a batch test                                           | Real voice, transcription quality, the feel of shortcuts, paste and sounds in his own apps                                                                                                                                                                                                                                                                                                                                                                        | Nothing is merged before his OK                                                                                                                                                                                                                                                            |
 
 **1. Linux on Xvfb.** The default for every PR. Launch, Doctor, Drive, Evidence and Cleanup below are this tier.
 
-**2. Windows VM.** Only after a green tier 1, and only when the lock is free. See "Tier 2: Windows VM" below. Target under 20 minutes per run.
+**2. Windows VM.** Only after a green tier 1. `vm.sh start` waits for the run lock, so it never overlaps a tier 1 run. See "Tier 2: Windows VM" below. Target under 20 minutes per run.
 
 **3. macOS on Pierre's Mac.** Driven from a T3 thread on the Mac, for what only macOS has. These rules are Pierre's, word for word:
 
@@ -43,13 +43,14 @@ Pick the lowest tier that can prove the change. The PR body names the tier used 
 
 ```bash
 H=.claude/skills/verify-dictus-desktop/helpers
-$H/doctor.sh                       # read-only: lock, displays, RAM, tools, real-data fingerprint, VM
-$H/launch.sh                       # build.sh (lock for the build only), then lock + app on Xvfb
+$H/doctor.sh                       # read-only: both locks, displays, RAM, tools, real-data fingerprint, VM
+$H/launch.sh                       # build.sh (build lock per compile only), then run lock + app on Xvfb
 $H/launch.sh --no-build            # reuse the newest src-tauri/target/debug/bundle/deb/*.deb
 $H/launch.sh --no-build --release  # the same from target/release (build.sh --release)
 $H/launch.sh --deb <file.deb>      # a given .deb (e.g. a CI artifact)
 $H/launch.sh --model <id>          # seed a catalogue model from the shared cache before the app starts
 $H/launch.sh --mic                 # private PipeWire + virtual microphone in the scratch dir
+$H/run.sh dictation --no-build --sink -- --reps 5 --idle 20 short-fr   # 20 short dictations, sounds into a null sink, gap timings, then the idle check
 $H/run.sh onboarding [--no-build]  # Launch + Doctor + journey-onboarding.sh + Cleanup, in one process
 $H/run.sh dictation --no-build -- all-fr   # the same for journey-dictation.sh (adds its --model and --mic)
 ```
@@ -57,11 +58,11 @@ $H/run.sh dictation --no-build -- all-fr   # the same for journey-dictation.sh (
 `launch.sh`, in order:
 
 1. Creates the run dir `/home/pierre/OpenBot/Shared/pilotage/dictus-desktop/preuves/verify-dictus-desktop/<YYYYMMDD-HHMMSS>-tier1-<label>-<sha>/`, its ledger `run.env`, and `fingerprint-before.txt`. Refuses if this session has a run not yet cleaned up.
-2. Unless `--no-build`/`--deb`: `build.sh` runs `bun install --frozen-lockfile` (if `node_modules` is missing) and `bun run tauri build --debug --bundles deb` under `flock /tmp/dictus-gradle.lock`, log in `build.log`. Measured on 2026-11-17: 294 s cold in a fresh worktree. The command then exits 1 on the updater signing step (`A public key has been found, but no private key`): expected without `TAURI_SIGNING_PRIVATE_KEY`, never add a key. A .deb newer than the build start is the success criterion.
-3. Takes the lock for the app phase (waits up to 30 min; `DICTUS_LOCK_WAIT_S`), arms the watchdog.
+2. Unless `--no-build`/`--deb`: `build.sh` runs `bun install --frozen-lockfile` (if `node_modules` is missing) and `bun run tauri build --debug --bundles deb`, each under its own `flock /tmp/dictus-gradle.lock`, log in `build.log`. Between and after them the build lock is free. Measured on 2026-11-17: 294 s cold in a fresh worktree. The command then exits 1 on the updater signing step (`A public key has been found, but no private key`): expected without `TAURI_SIGNING_PRIVATE_KEY`, never add a key. A .deb newer than the build start is the success criterion.
+3. Takes the run lock `/tmp/dictus-desktop-run.lock` for the app phase (waits up to 30 min; `DICTUS_LOCK_WAIT_S`), arms the watchdog. The shared build lock stays free from here to Cleanup.
 4. `dpkg-deb -x` into `/tmp/verify-dictus-desktop.XXXXXX/pkg` and runs `pkg/usr/bin/dictus`. The raw `target/debug/dictus` panics on missing resources (#71).
-5. Starts `Xvfb :N` (first free in `:120`–`:199`, never `:99`/`:100`, 1280x900), a private `dbus-daemon --session`, then Dictus with `env -i`: `HOME` and every `XDG_*` dir under the scratch dir, `LANG=en_US.UTF-8` (English labels), `GDK_BACKEND=x11`, `WEBKIT_DISABLE_DMABUF_RENDERER=1`. The private D-Bus also isolates the single-instance check (D-Bus on Linux), so a running Dictus of Pierre's is never handed the launch. The app's full environment, D-Bus address included, is kept in `<scratch>/app.env` for `cli.sh`.
-6. With `--model <id>`, before the app starts: `model-cache.sh` (before the lock) returns the archive, then it is extracted into the isolated `models/` the way the app does it. With `--mic`: the private PipeWire (see "Dictation with the test-voices corpus").
+5. Starts `Xvfb :N` (first free in `:120`–`:199`, never `:99`/`:100`, 1280x900, or `DICTUS_XVFB_SIZE`), a private `dbus-daemon --session`, then Dictus with `env -i`: `HOME` and every `XDG_*` dir under the scratch dir, `LANG=en_US.UTF-8` (English labels), `GDK_BACKEND=x11`, `WEBKIT_DISABLE_DMABUF_RENDERER=1`, plus `GDK_SCALE` with `DICTUS_GDK_SCALE` (see "Scale 2"). The private D-Bus also isolates the single-instance check (D-Bus on Linux), so a running Dictus of Pierre's is never handed the launch. The app's full environment, D-Bus address included, is kept in `<scratch>/app.env` for `cli.sh`.
+6. With `--model <id>`, before the app starts: `model-cache.sh` (before the run lock) returns the archive, then it is extracted into the isolated `models/` the way the app does it. With `--mic`: the private PipeWire (see "Dictation with the test-voices corpus").
 
 **Ready means** the `Dictus` window is mapped and the process is still alive 3 s later. The window appears in about 4 s (the ~25 s seen in #71 did not happen with the private D-Bus). Last line, the only one to rely on:
 
@@ -83,7 +84,7 @@ Every helper after Launch finds the run on its own (session pointer under `…/v
 Read-only. One `OK` / `WARN` / `FAIL` line per check, then `DOCTOR OK` or `DOCTOR FAIL <n>` (exit 1):
 
 - Tools: bun, cargo, Xvfb, dbus-daemon, ffmpeg, xwininfo, dpkg-deb, lslocks, flock, python3, libXtst; virsh and gh (tier 2).
-- The lock: free, held by this run, or held by another process (pid, command, working directory, from `lslocks`).
+- Both locks, each free or held (pid, command, age, working directory, from `lslocks`): the run lock must be held by this run while a run is up; the shared build lock is only reported (WARN when a build holds it).
 - Displays in use and the next free one; RAM available and heavy processes (java, cargo, rustc, qemu) running: Andy's Android builds share this machine.
 - The real-data fingerprint, and whether a Dictus not started by this run is running (it would change the fingerprint legitimately).
 - `dictus-win` state and snapshots (WARN when running and not started by this run).
@@ -109,6 +110,8 @@ $H/log.sh wait 'SHA256 verified for model' 120 "$M"
 $H/log.sh since "$M"
 ```
 
+**Scale 2.** For HiDPI captures, launch with `DICTUS_XVFB_SIZE=3840x2400 DICTUS_GDK_SCALE=2`. The app renders at 2x, so window coordinates double: `nav.sh` multiplies its own by `DICTUS_GDK_SCALE`, and every other `x.py click` must be read from a capture of that run. `x.py resize W H` sets the window size in device pixels (no window manager on Xvfb).
+
 **Logs that prove an action** (the app's own log, `logs/*.log` in the isolated data dir, UTC timestamps):
 
 | Action         | Line (regex)                                                                                                                                                      |
@@ -132,7 +135,35 @@ Rules for every feature:
 
 - One journey per run, then Cleanup. Do not leave the app up between steps of your own reasoning: the watchdog will clean it up after 20 min anyway.
 - Download only the model the journey needs. Moonshine V2 Tiny (31 MB) is the default; it lands in the scratch dir and Cleanup deletes it. A bigger model goes through `--model` and the shared cache instead of a download per run.
-- There is no sound card in the isolated session. Recording works only with `--mic` (the virtual microphone below); sound playback is never drivable on tier 1: report it as not driven, with that reason.
+- There is no sound card in the isolated session. Recording works only with `--mic` (the virtual microphone below). With `--mic --sink` the recording sounds play into a private null sink: their timing is measured, nothing is heard. Report hearing them as not driven, with that reason.
+
+## Real desktop: window manager and Wayland (tier 1)
+
+Plain Xvfb has no window manager: no title bar, no frame, no focus policy, and the app runs on X11. `launch.sh --wm` puts a real desktop on the run's Xvfb before the app starts, for anything that lives in the title bar, the window state or the Wayland code paths (#69).
+
+```bash
+H=.claude/skills/verify-dictus-desktop/helpers
+$H/launch.sh --wm gnome-wayland --env DICTUS_DEV_NO_FOCUS=0 wm   # GNOME Shell 46 nested, Dictus as a Wayland client
+$H/launch.sh --wm openbox wm                                   # X11 with a server-side title bar
+$H/wm.py state                                    # {"min", "max", "focus", "shown", x, y, w, h} of the Dictus frame
+$H/wm.py clicks minimize -103 23 10               # 10 rounds on the button at frame top-right + (-103, 23)
+```
+
+- **gnome-wayland.** `gnome-shell --nested --wayland` runs as a Wayland compositor inside the Xvfb, so XTEST input on the Xvfb reaches its clients. The app gets `GDK_BACKEND=wayland`, `WAYLAND_DISPLAY=wl-verify` and `XDG_SESSION_TYPE=wayland` (later `--env` values win). This is the path of a user on Ubuntu or Fedora GNOME: GTK draws the title bar itself (client-side), `gtk-layer-shell` is unsupported, the overlay falls back to a regular window. Buttons default to `minimize,maximize,close` (`DICTUS_WM_BUTTONS` changes them).
+- **openbox.** X11, the title bar is the window manager's (server-side): what a user on Xfce, LXQt or any X11 session gets.
+- `wm.py` reads the window state from X properties (openbox) or from `org.gnome.Shell.Eval` (gnome-wayland), unlocked by a test-only extension written into the isolated HOME. It closes the GNOME overview before any capture or click. `wm.py window` replaces `x.py window` in that mode, and `shot.sh` and Doctor use it on their own.
+- `wm.py clicks` reads offsets from the frame's top-right corner (buttons are right-aligned), taken from a `shot.sh` capture. Each round clicks once at a hand's pace (two-step move, 150 ms hover, 80 ms press) and waits 1.5 s for the effect. It clicks again, up to 4 times, if nothing happened, then restores the window: EWMH or Eval for minimize and maximize, `cli.sh` for close, since close hides Dictus to the tray. The last line, `WMCLICKS <button> first_click=<hits>/<N> clicks=<per round>`, counts first-click hits, and 0 means no effect after 4 clicks.
+- `DICTUS_DEV_NO_FOCUS=0` gives the debug build the release behaviour (the window takes focus when shown).
+- Isolation. The private D-Bus runs without service activation in this mode. With activation, GNOME Shell starts some 25 services (portals, evolution, goa, gvfs, keyring) that outlive the bus and that Cleanup could not tie to the run. GSettings come from a keyfile in the isolated HOME, since there is no dconf service. GNOME Shell starts `ibus-daemon` in its own process group, and it exits with the shell. Cleanup stops the shell (ledger `WM`) before the D-Bus and the Xvfb.
+
+- Recording. A full-screen `ffmpeg x11grab` at 15 fps with `-preset veryfast` starved the software-rendered shell and the app's WebKit: a build that scores 10/10 scored 0/10 with that recording running. Record with `nice -n 19 ffmpeg … -framerate 10 … -preset ultrafast`, which left the same build at 10/10, and never trust a click count from a recorded run alone.
+
+Proven on 2026-11-24 with #69, debug .debs, 10 rounds per button:
+
+| Desktop       | `main`                                                                   | with the fix                        |
+| ------------- | ------------------------------------------------------------------------ | ----------------------------------- |
+| gnome-wayland | minimize, maximize, close 0/10 each, no effect after 4 clicks (two runs) | 10/10 each (two runs, one recorded) |
+| openbox (X11) | 10/10 each                                                               | 10/10 each                          |
 
 ## Dictation with the test-voices corpus (tier 1)
 
@@ -140,7 +171,7 @@ Journey `dictation.corpus`, recipe in `features/dictation.global-shortcut.md`. I
 
 ```bash
 H=.claude/skills/verify-dictus-desktop/helpers
-$H/run.sh dictation --no-build -- all-fr            # every French clip; or -- fr-03-shopping for one
+$H/run.sh dictation --no-build -- all-fr            # every French clip with a reference text; -- short-fr for the short ones; -- fr-03-shopping for one
 ```
 
 Output, one line per clip, then the verdict, then Cleanup:
@@ -162,7 +193,8 @@ JOURNEY dictation all-fr PASS 5/5 wer_max=0.25 model=parakeet-tdt-0.6b-v3
 - no ALSA, Bluetooth or V4L2 plugin, so it cannot open a sound card;
 - no session manager;
 - a dummy driver for the clock;
-- a `pipe-tunnel` source `dictus-virtual-mic` reading `<scratch>/mic.fifo` as 16 kHz mono s16.
+- a `pipe-tunnel` source `dictus-virtual-mic` reading `<scratch>/mic.fifo` as 16 kHz mono s16;
+- with `--sink` only, a null sink `dictus-null-sink` for the app's playback. The PipeWire ALSA plugin does not finish opening a playback stream (`hw_params`) until it is linked, and the app's capture open waits behind it. So `launch.sh --sink` also starts `mic.py autolink`, which follows the graph (`pw-dump --monitor`) and links each new playback stream as it appears, in about 50 ms (measured with `aplay`, 2026-11-24). That 50 ms is in every cold open measured on tier 1. Node ids are reused, so streams are told apart by `object.serial`.
 
 `mic.py check` asserts the private graph has that source and zero devices, and Doctor runs it. With no session manager nothing configures or links ports. `mic.py link` does WirePlumber's job for the one stream: `PortConfig` (dsp) on both nodes, then `pw-link`. `mic.py play` writes the WAV into the FIFO at real time; the source outputs silence when the FIFO is empty. Every `pw-*` call runs with the run's `HOME` and `XDG_RUNTIME_DIR` only, so it cannot reach the machine's own PipeWire, which another agent uses. No package was installed: `pipewire`, `pw-cli`, `pw-link` and `pw-dump` were already there.
 
@@ -176,7 +208,7 @@ Limits:
 
 - About 0.5 s of silence comes before the clip: the stream must exist before it can be linked.
 - The clip is a clean TTS signal, sent digitally: no room, no noise, no level or gain issue. Tier 4 covers real voice.
-- Paste is not proven. The default paste method on Linux types the text with enigo into the focused window, and on Xvfb that is the Dictus window itself, where no field has focus. Nothing asserts it.
+- Paste is proven by its own journey, `journey-paste.sh` (`dictation.paste` in `features/dictation.global-shortcut.md`): into an xterm and a GTK entry on the run's X11 display, never into Wayland or a real desktop's apps.
 
 **Model.** Parakeet V3 (`parakeet-tdt-0.6b-v3`, 456 MB, French among 25 languages; Moonshine V2 Tiny is English only). `model-cache.sh` keeps the archive in `~/.cache/verify-dictus-desktop/models/` (`DICTUS_MODEL_CACHE`), outside any isolated HOME and never deleted by Cleanup. It reads the url and SHA256 from `src-tauri/src/managers/model.rs`, so a catalogue change invalidates the cache, and it verifies the SHA256 on every run, as the app does after a download. `launch.sh --model` extracts it into the isolated `models/` before the app starts. **Selection is the app's own**: with one model on disk and none selected, `ModelManager::auto_select_model_if_needed` selects it at startup. The journey asserts `selected_model` in `settings_store.json` and edits no setting. The first clip waits for `Successfully loaded transcription model` (logged in `report.txt` as `MODEL LOADED (took Nms)`), so no `stop_to_text_ms` includes the load.
 
@@ -220,7 +252,7 @@ $H/bench.py compare <before>/bench.csv <after>/bench.csv
 
 **Release build only.** `bench.sh` uses the newest `src-tauri/target/release/bundle/deb/*.deb` (`--deb <f>` for another, `--debug` to opt out). The debug .deb compiles whisper.cpp without optimisation (the `cmake` crate follows the Rust profile), so its timings do not describe what users run. The release .deb is the production identity `com.dictus.desktop`; it runs in the same isolated HOME, and the fingerprint check guards Pierre's real data as for any run.
 
-**One launch per model.** For each model `bench.sh` runs `launch.sh --no-build --release --model <id> --mic`, Doctor, `journey-dictation.sh --reps N <clips>`, then `cleanup.sh`, which releases the lock before the next model. Nothing holds the lock between models, and an interrupted bench cleans up its current run (trap).
+**One launch per model.** For each model `bench.sh` runs `launch.sh --no-build --release --model <id> --mic`, Doctor, `journey-dictation.sh --reps N <clips>`, then `cleanup.sh`, which releases the run lock before the next model. Nothing holds the run lock between models, and no bench step holds the build lock, and an interrupted bench cleans up its current run (trap).
 
 **Model switching.** Seed exactly one model per launch and let the app select it. With one model on disk and none selected, `auto_select_model_if_needed` (`managers/model.rs`) selects it at startup, and the journey asserts `selected_model` before the first clip. This is the reliable way, for three reasons:
 
@@ -283,24 +315,24 @@ Proof standards: drive the real user path (clicks and keys on the window), not a
 .claude/skills/verify-dictus-desktop/helpers/cleanup.sh <run-dir>
 ```
 
-Undoes exactly what the ledger lists, in order: the app's process group, the private PipeWire, the private D-Bus, Xvfb, the HTTP server, the VM (destroy, then revert to `clean-no-vcredist`), the test-voices corpus clone (plus any clone older than the TTL left by a dead run), the scratch dir (isolated HOME/XDG, extracted .deb, models, `history.db`, recordings, installers), the watchdog, and last the lock holder. A process is killed only if its pid still has the start time recorded when the run started it: never by name, never another holder of the lock. It then compares the fingerprint and prints `CLEANUP OK run=<dir> evidence=<n>` (exit 0), `CLEANUP INCOMPLETE: <what is left>` (exit 1), or `CLEANUP OK` then `ALARM: real data changed` (exit 2: stop and report to Pierre). Safe to run twice. `launch.sh` runs it on any failure (trap), `run.sh` on every exit, the watchdog after the TTL.
+Undoes exactly what the ledger lists, in order: the app's process group, the window manager (`--wm`), the private PipeWire, the private D-Bus, Xvfb, the HTTP server, the VM (destroy, then revert to `clean-no-vcredist`), the test-voices corpus clone (plus any clone older than the TTL left by a dead run), the scratch dir (isolated HOME/XDG, extracted .deb, models, `history.db`, recordings, installers), the watchdog, and last the run lock holder. A process is killed only if its pid still has the start time recorded when the run started it: never by name, never another holder of a lock. It then compares the fingerprint and prints `CLEANUP OK run=<dir> evidence=<n>` (exit 0), `CLEANUP INCOMPLETE: <what is left>` (exit 1), or `CLEANUP OK` then `ALARM: real data changed` (exit 2: stop and report to Pierre). Safe to run twice. `launch.sh` runs it on any failure (trap), `run.sh` on every exit, the watchdog after the TTL.
 
-Then check: `flock -n /tmp/dictus-gradle.lock true && echo free` (unless someone else took it since), and `ls /tmp/.X*-lock` shows no display of yours.
+It prints both locks. Then check: `flock -n /tmp/dictus-desktop-run.lock true && echo free` (unless another run took it since), and `ls /tmp/.X*-lock` shows no display of yours.
 
 ## Tier 2: Windows VM
 
-Domain `dictus-win` (4 GB) on `qemu:///system`, snapshots `clean-no-vcredist` (clean Windows 11, no Visual C++ runtime) and `dictus-0.3.0-ready` (with Dictus 0.3.0). **Never touch the domain `windows`.** Only after a green tier 1, only with the lock free, under 20 min. The guest agent runs as SYSTEM: a silent NSIS install as SYSTEM lands in the system profile and a SYSTEM process has no desktop, so the NSIS install and every launch go through a scheduled task running as user `dictus`, interactive. The MSI is the exception: it installs per machine into `C:\Program Files\Dictus`, which needs admin rights that a task as `dictus` does not have (limited token), so `msiexec /i … /qn /norestart` runs as SYSTEM through the guest agent and Dictus is then launched as `dictus`.
+Domain `dictus-win` (4 GB) on `qemu:///system`, snapshots `clean-no-vcredist` (clean Windows 11, no Visual C++ runtime) and `dictus-0.3.0-ready` (with Dictus 0.3.0). **Never touch the domain `windows`.** Only after a green tier 1, under 20 min. It holds the run lock, never the build lock. Tier 1 and tier 2 share that lock on purpose: the VM takes a fixed 4 GB, a tier 1 app run about 0.75 GB (measured on 2026-11-24, after onboarding), and this 12.6 GB machine had 2 to 5 GB available beside Andy's builds, swap full. The guest agent runs as SYSTEM: a silent NSIS install as SYSTEM lands in the system profile and a SYSTEM process has no desktop, so the NSIS install and every launch go through a scheduled task running as user `dictus`, interactive. The MSI is the exception: it installs per machine into `C:\Program Files\Dictus`, which needs admin rights that a task as `dictus` does not have (limited token), so `msiexec /i … /qn /norestart` runs as SYSTEM through the guest agent and Dictus is then launched as `dictus`.
 
 ```bash
 H=.claude/skills/verify-dictus-desktop/helpers
-$H/vm.sh start                  # new tier-2 run, lock + watchdog, revert clean-no-vcredist, start, guest-ping
+$H/vm.sh start                  # new tier-2 run, run lock + watchdog, revert clean-no-vcredist, start, guest-ping
 $H/vm.sh fetch 74               # NSIS installer of PR #74 from pr-test-build.yml (gh run download)
 #   or: $H/vm.sh fetch-release <release-id> [nsis|msi]   # a draft's x64 installer, by asset id
 $H/vm.sh serve                  # http.server bound to 192.168.122.1 only
 $H/vm.sh install                # download in the guest; NSIS /S as dictus or msiexec /qn as SYSTEM; wait for the end
 $H/vm.sh launch                 # start as dictus, wait 30 s, Get-Process dictus
 $H/shot.sh 01-vm-dictus         # virsh screenshot (the whole VM screen: check it shows nothing private)
-$H/cleanup.sh                   # destroy + revert to clean-no-vcredist, stop HTTP, delete installers, lock
+$H/cleanup.sh                   # destroy + revert to clean-no-vcredist, stop HTTP, delete installers, run lock
 ```
 
 `pr-test-build.yml` is `workflow_dispatch` with a PR number; its Windows x64 artifact is `handy-pr-<pr>-x86_64-pc-windows-msvc` (NSIS `*-setup.exe` and MSI), kept 30 days. `vm.sh fetch` refuses when no successful run has that artifact: dispatching the workflow is a CI action, ask first. `vm.sh ps '<powershell>'` runs any check in the guest (`vm-exec.py`, from Pierre's `gexec.py`).
@@ -315,31 +347,34 @@ Proven on 2026-11-19 with the 0.3.1 draft (release 451105484) from `clean-no-vcr
 
 ## Helpers
 
-All executable, run from the repository root, all read `helpers/env.sh` (overrides: `DICTUS_EVIDENCE_ROOT`, `DICTUS_IDENTIFIER`, `DICTUS_TTL_MIN`, `DICTUS_LOCK_WAIT_S`, `DICTUS_VERIFY_SESSION`, `DICTUS_VERIFY_RUN`, `CARGO_TARGET_DIR`, `DICTUS_HTTP_PORT`, `DICTUS_MODEL_CACHE`, `DICTUS_CORPUS_REPO`, `DICTUS_WER_MAX`).
+All executable, run from the repository root, all read `helpers/env.sh` (overrides: `DICTUS_LOCK`, `DICTUS_RUN_LOCK`, `DICTUS_EVIDENCE_ROOT`, `DICTUS_IDENTIFIER`, `DICTUS_TTL_MIN`, `DICTUS_LOCK_WAIT_S`, `DICTUS_VERIFY_SESSION`, `DICTUS_VERIFY_RUN`, `CARGO_TARGET_DIR`, `DICTUS_HTTP_PORT`, `DICTUS_MODEL_CACHE`, `DICTUS_CORPUS_REPO`, `DICTUS_WER_MAX`, `DICTUS_XVFB_SIZE`, `DICTUS_GDK_SCALE`).
 
-| Script                  | Invocation                                                                  | Ends with                                                                    |
-| ----------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `doctor.sh`             | `doctor.sh [run-dir]`                                                       | `DOCTOR OK` / `DOCTOR FAIL <n>`                                              |
-| `build.sh`              | `build.sh [--release] [log]`                                                | `DEB <path>` / `BUILD FAILED: …`                                             |
-| `launch.sh`             | `launch.sh [--no-build] [--release] [--deb f] [--model id] [--mic] [label]` | `READY run=… display=… pid=… window=… geometry=…`                            |
-| `run.sh`                | `run.sh <journey> [launch options] [-- journey args]`                       | journey verdict, then `CLEANUP OK …`                                         |
-| `journey-onboarding.sh` | `journey-onboarding.sh [run-dir]`                                           | `JOURNEY onboarding PASS in Ns` / `… FAIL: <step>`                           |
-| `journey-dictation.sh`  | `journey-dictation.sh [--reps N] [<clip-id>\|all-<lang>]`                   | per clip `JOURNEY dictation <id> PASS\|FAIL wer=…`, then `… all-fr PASS n/n` |
-| `model-cache.sh`        | `model-cache.sh <model-id>`                                                 | `MODEL <id> <file> <name>`                                                   |
-| `bench.sh`              | `bench.sh [--models a,b] [--clips sel] [--reps N] [--deb f\|--debug]`       | `BENCH <dir> models=N failed=N`                                              |
-| `bench.py`              | `bench.py collect <bench-dir> <run>…` · `compare <a.csv> <b.csv>`           | `BENCH TABLES …` / a Markdown table                                          |
-| `mic.py`                | `mic.py <scratch> conf\|check\|link [s]\|play <wav>`                        | `MIC OK …`, `MIC LINKED …`, `MIC PLAYED …`                                   |
-| `cli.sh`                | `cli.sh <dictus flags>`                                                     | `CLI <flags> exit=N in Nms`                                                  |
-| `dictation.py`          | `dictation.py clips\|last-id\|wait-row\|score\|transcribe-ms\|leak-check …` | ids, scores, timings; never a text                                           |
-| `x.py`                  | `x.py window\|click\|move\|scroll\|type\|key …`                             | `click X,Y button=1`, …                                                      |
-| `nav.sh`                | `nav.sh <section> [run-dir]`                                                | `nav <section>`                                                              |
-| `log.sh`                | `log.sh mark` · `wait '<re>' [s] [mark]` · `since <mark>`                   | `found: <line>` / `error: no log line …`                                     |
-| `shot.sh`               | `shot.sh <name> [run-dir]`                                                  | `shot <name>: <path>`                                                        |
-| `evidence.sh`           | `evidence.sh <name> [run-dir]`                                              | `shot …`, `state <name>: <path>`                                             |
-| `screen.sh`             | `screen.sh <screen-id> [run-dir]`                                           | `screen <id>: screens/<id>.png (N KB)`                                       |
-| `vm.sh`                 | `vm.sh start\|fetch\|fetch-release\|serve\|install\|launch\|ps`             | `VM READY`, `INSTALLER`, `SERVING`, `INSTALLED`, `RUNNING`                   |
-| `vm-exec.py`            | `vm-exec.py dictus-win '<powershell>' [s]`                                  | guest output, `[exit N]`                                                     |
-| `cleanup.sh`            | `cleanup.sh [run-dir]`                                                      | `CLEANUP OK run=… evidence=N` / `CLEANUP INCOMPLETE: …` / `ALARM …`          |
+| Script                  | Invocation                                                                                                                     | Ends with                                                                                 |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
+| `doctor.sh`             | `doctor.sh [run-dir]`                                                                                                          | `DOCTOR OK` / `DOCTOR FAIL <n>`                                                           |
+| `build.sh`              | `build.sh [--release] [log]`                                                                                                   | `DEB <path>` / `BUILD FAILED: …`                                                          |
+| `launch.sh`             | `launch.sh [--no-build] [--release] [--deb f] [--model id] [--mic [--sink]] [--wm openbox\|gnome-wayland] [--env K=V] [label]` | `READY run=… display=… pid=… window=… geometry=…`                                         |
+| `run.sh`                | `run.sh <journey> [launch options] [-- journey args]`                                                                          | journey verdict, then `CLEANUP OK …`                                                      |
+| `journey-onboarding.sh` | `journey-onboarding.sh [run-dir]`                                                                                              | `JOURNEY onboarding PASS in Ns` / `… FAIL: <step>`                                        |
+| `journey-dictation.sh`  | `journey-dictation.sh [--reps N] [--gap S] [--idle S] [<clip-id>\|all-<lang>\|short-<lang>]`                                   | per clip `JOURNEY dictation <id> PASS\|FAIL wer=…`, then `… all-fr PASS n/n`              |
+| `journey-paste.sh`      | `journey-paste.sh [<clip-id>]`                                                                                                 | per target `JOURNEY paste <terminal\|gui> … insert_ms=… next_rec_ms=…`, then `… PASS 2/2` |
+| `paste.py`              | `paste.py counter\|count\|settle\|wait-log\|chars\|window …`                                                                   | counts and times; never a text                                                            |
+| `model-cache.sh`        | `model-cache.sh <model-id>`                                                                                                    | `MODEL <id> <file> <name>`                                                                |
+| `bench.sh`              | `bench.sh [--models a,b] [--clips sel] [--reps N] [--deb f\|--debug]`                                                          | `BENCH <dir> models=N failed=N`                                                           |
+| `bench.py`              | `bench.py collect <bench-dir> <run>…` · `compare <a.csv> <b.csv>`                                                              | `BENCH TABLES …` / a Markdown table                                                       |
+| `mic.py`                | `mic.py <scratch> conf [--sink]\|check\|link [s]\|autolink\|streams\|play <wav>`                                               | `MIC OK …`, `MIC LINKED …`, `AUTOLINK …`, `STREAMS n …`, `MIC PLAYED …`                   |
+| `cli.sh`                | `cli.sh <dictus flags>`                                                                                                        | `CLI <flags> exit=N in Nms`                                                               |
+| `dictation.py`          | `dictation.py clips\|last-id\|wait-row\|score\|transcribe-ms\|leak-check …`                                                    | ids, scores, timings; never a text                                                        |
+| `wm.py`                 | `wm.py ping\|window\|state\|press\|clicks …` (runs launched with `--wm`)                                                       | `WMCLICKS <button> first_click=<hits>/<N> clicks=…`                                       |
+| `x.py`                  | `x.py window\|click\|move\|scroll\|type\|key\|resize …`                                                                        | `click X,Y button=1`, `resized <id> WxH+X+Y`, …                                           |
+| `nav.sh`                | `nav.sh <section> [run-dir]`                                                                                                   | `nav <section>`                                                                           |
+| `log.sh`                | `log.sh mark` · `wait '<re>' [s] [mark]` · `since <mark>`                                                                      | `found: <line>` / `error: no log line …`                                                  |
+| `shot.sh`               | `shot.sh <name> [run-dir]`                                                                                                     | `shot <name>: <path>`                                                                     |
+| `evidence.sh`           | `evidence.sh <name> [run-dir]`                                                                                                 | `shot …`, `state <name>: <path>`                                                          |
+| `screen.sh`             | `screen.sh <screen-id> [run-dir]`                                                                                              | `screen <id>: screens/<id>.png (N KB)`                                                    |
+| `vm.sh`                 | `vm.sh start\|fetch\|fetch-release\|serve\|install\|launch\|app\|ps`                                                           | `VM READY`, `INSTALLER`, `SERVING`, `INSTALLED`, `RUNNING`, `APP …`                       |
+| `vm-exec.py`            | `vm-exec.py dictus-win '<powershell>' [s]`                                                                                     | guest output, `[exit N]`                                                                  |
+| `cleanup.sh`            | `cleanup.sh [run-dir]`                                                                                                         | `CLEANUP OK run=… evidence=N` / `CLEANUP INCOMPLETE: …` / `ALARM …`                       |
 
 ## Keeping the map current
 

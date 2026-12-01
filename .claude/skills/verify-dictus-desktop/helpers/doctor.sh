@@ -22,15 +22,21 @@ corpora="$(find /tmp -maxdepth 1 -name 'verify-dictus-corpus.*' -user "$(id -u)"
 run="$(resolve_run "${1:-}" 2>/dev/null)" || run=""
 [ -n "$run" ] && [ -n "$(ledger_get "$run" CLEANED)" ] && run=""
 holder="$( [ -n "$run" ] && ledger_get "$run" LOCK_HOLDER)"
-lock="$(lock_describe)"
+lock="$(lock_describe "$DICTUS_RUN_LOCK")"
 if [ -n "$holder" ] && ref_alive "$holder"; then
-  ok "lock $DICTUS_LOCK held by this run (holder ${holder%%:*})"
+  ok "run lock $DICTUS_RUN_LOCK held by this run: $lock"
 elif [ -n "$run" ]; then
-  fail "lock $DICTUS_LOCK not held by this run: $lock"
+  fail "run lock $DICTUS_RUN_LOCK not held by this run: $lock"
 elif [ "$lock" = free ]; then
-  ok "lock $DICTUS_LOCK free"
+  ok "run lock $DICTUS_RUN_LOCK free"
 else
-  warn "lock $DICTUS_LOCK $lock (launch.sh will wait for it)"
+  warn "run lock $DICTUS_RUN_LOCK $lock (launch.sh and vm.sh start will wait for it)"
+fi
+build_lock="$(lock_describe "$DICTUS_LOCK")"
+if [ "$build_lock" = free ]; then
+  ok "build lock $DICTUS_LOCK free"
+else
+  warn "build lock $DICTUS_LOCK $build_lock (a build waits for it; the app phase does not)"
 fi
 
 used="$(ls /tmp/.X*-lock 2>/dev/null | sed 's|/tmp/.X\(.*\)-lock|:\1|' | paste -sd' ')"
@@ -64,7 +70,8 @@ if [ -n "$run" ]; then
   if [ "$(ledger_get "$run" TIER)" = tier1 ]; then
     ref_alive "$(ledger_get "$run" XVFB)" && ok "Xvfb $(ledger_get "$run" DISPLAY) is this run's" || fail "Xvfb of this run is gone"
     ref_alive "$app_ref" && ok "dictus pid ${app_ref%%:*} is this run's (deb sha $(ledger_get "$run" DEB_SHA))" || fail "dictus of this run is not running: see $run/app.log"
-    w="$(DISPLAY="$(ledger_get "$run" DISPLAY)" "$DICTUS_HELPERS/x.py" window 2>/dev/null)" && ok "window $w" || fail "no mapped Dictus window"
+    finder=x.py; [ "$(ledger_get "$run" WM_KIND)" = gnome-wayland ] && finder=wm.py
+    w="$(DISPLAY="$(ledger_get "$run" DISPLAY)" DICTUS_VERIFY_RUN="$run" "$DICTUS_HELPERS/$finder" window 2>/dev/null)" && ok "window $w" || fail "no mapped Dictus window"
     home="$(sed -n 's/^HOME=//p' "$run/app.env")"
     case "$home" in /tmp/verify-dictus-desktop.*/home) ok "app HOME is isolated: $home" ;; *) fail "app HOME is not isolated: $home" ;; esac
     if [ -n "$(ledger_get "$run" PIPEWIRE)" ]; then
