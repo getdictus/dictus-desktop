@@ -15,6 +15,8 @@ pub mod logging;
 mod managers;
 mod overlay;
 pub mod portable;
+#[cfg(target_os = "linux")]
+mod primary_selection;
 mod settings;
 mod shortcut;
 mod signal_handle;
@@ -40,7 +42,6 @@ use signal_hook::consts::{SIGUSR1, SIGUSR2};
 use signal_hook::iterator::Signals;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
-use tauri::image::Image;
 pub use transcription_coordinator::{TranscriptionActivity, TranscriptionCoordinator};
 
 use tauri::tray::TrayIconBuilder;
@@ -160,6 +161,26 @@ fn try_show_main_window(app: &AppHandle) -> bool {
         webview_labels
     );
     false
+}
+
+/// On Wayland, tao 0.34 (Tauri 2.10) puts its header bar inside an `EventBox`
+/// whose input window covers the minimize, maximize and close buttons. Once the
+/// window has been hidden (it starts hidden and hides to the tray on close), every
+/// click lands on that box and the buttons never react (#69, tauri-apps/tauri#11856).
+/// Let the buttons take their own clicks. tao 0.36 drops the box; remove this with
+/// the Tauri upgrade. On X11 there is no such title bar and this does nothing.
+#[cfg(target_os = "linux")]
+fn let_title_bar_buttons_take_clicks(window: &tauri::WebviewWindow) {
+    use gtk::prelude::*;
+    let Ok(gtk_window) = window.gtk_window() else {
+        return;
+    };
+    if let Some(event_box) = gtk_window
+        .titlebar()
+        .and_then(|title_bar| title_bar.downcast::<gtk::EventBox>().ok())
+    {
+        event_box.set_above_child(false);
+    }
 }
 
 /// No-focus mode for the dev identity, see `app_identity::no_focus_mode`.
@@ -316,16 +337,20 @@ fn initialize_core_logic(app_handle: &AppHandle) {
     // Choose the appropriate initial icon based on theme
     let initial_icon_path = tray::get_icon_path(initial_theme, tray::TrayIconState::Idle);
 
-    let tray = TrayIconBuilder::new()
-        .icon(
-            Image::from_path(
-                app_handle
-                    .path()
-                    .resolve(initial_icon_path, tauri::path::BaseDirectory::Resource)
-                    .unwrap(),
-            )
-            .unwrap(),
-        )
+    // A missing tray icon file must not panic (#111): fall back to the app
+    // icon embedded in the binary, or no icon at all.
+    let tray_icon = tray::load_tray_icon(app_handle, initial_icon_path).or_else(|| {
+        log::warn!("Using the embedded app icon for the tray instead");
+        app_handle
+            .default_window_icon()
+            .map(|icon| icon.clone().to_owned())
+    });
+    let mut tray_builder = TrayIconBuilder::new();
+    if let Some(icon) = tray_icon {
+        tray_builder = tray_builder.icon(icon);
+    }
+
+    let tray = tray_builder
         .tooltip(tray::tray_tooltip(app_handle))
         .show_menu_on_left_click(true)
         .icon_as_template(true)
@@ -698,7 +723,10 @@ pub fn run(cli_args: CliArgs) {
                 win_builder = win_builder.data_directory(data_dir.join("webview"));
             }
 
-            win_builder.build()?;
+            #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+            let main_window = win_builder.build()?;
+            #[cfg(target_os = "linux")]
+            let_title_bar_buttons_take_clicks(&main_window);
 
             let mut settings = get_settings(app.handle());
 
