@@ -2,10 +2,12 @@
 # Tier 1: build the debug .deb (build.sh: the shared build lock for each compile only), then take the run
 # lock, extract the .deb, start it on a private Xvfb with a private D-Bus and an empty HOME/XDG tree.
 # The app phase never holds the shared build lock. Any failure runs cleanup.sh before exiting.
-#   launch.sh [--no-build] [--release] [--deb <file.deb>] [--model <id>] [--mic] [--wm <wm>] [--env K=V] [label]
+#   launch.sh [--no-build] [--release] [--deb <file.deb>] [--model <id>] [--mic [--sink]] [--wm <wm>] [--env K=V] [label]
 #   --release     build (or with --no-build, reuse) the release .deb instead of the debug one
 #   --model <id>  put that catalogue model (from model-cache.sh) in the isolated data dir before the app starts
 #   --mic         private PipeWire with a virtual source in the scratch dir (mic.py), started before the app
+#   --sink        with --mic, also a null sink for the app's playback (recording sounds), each playback
+#                 stream linked to it as it appears (mic.py autolink)
 #   --wm <wm>     a real desktop on the Xvfb before the app: openbox (X11, server-side title bar) or
 #                 gnome-wayland (GNOME Shell nested as a Wayland compositor; the app runs as a Wayland client)
 #   --env K=V     add K=V to the app's environment (repeatable), e.g. GTK_CSD=1, DICTUS_DEV_NO_FOCUS=0
@@ -15,7 +17,7 @@
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
 
-build=1 deb="" label="launch" model="" mic=0 profile=debug wm="" extra_env=()
+build=1 deb="" label="launch" model="" mic=0 sink=0 profile=debug wm="" extra_env=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-build) build=0 ;;
@@ -23,6 +25,7 @@ while [ $# -gt 0 ]; do
     --deb) deb="$2"; build=0; shift ;;
     --model) model="$2"; shift ;;
     --mic) mic=1 ;;
+    --sink) sink=1 ;;
     --wm) wm="$2"; shift ;;
     --env) extra_env+=("$2"); shift ;;
     *) label="$1" ;;
@@ -91,7 +94,7 @@ fi
 
 if [ "$mic" = 1 ]; then
   mkfifo -m 600 "$scratch/mic.fifo"
-  python3 -I "$DICTUS_HELPERS/mic.py" "$scratch" conf > "$scratch/pipewire.conf"
+  python3 -I "$DICTUS_HELPERS/mic.py" "$scratch" conf $([ "$sink" = 1 ] && echo --sink) > "$scratch/pipewire.conf"
   setsid env -i PATH=/usr/bin:/bin HOME="$home" XDG_RUNTIME_DIR="$scratch/runtime" \
     pipewire -c "$scratch/pipewire.conf" < /dev/null > "$run/pipewire.log" 2>&1 &
   ledger_set "$run" PIPEWIRE "$(pid_ref $!)"
@@ -99,6 +102,11 @@ if [ "$mic" = 1 ]; then
   [ -S "$scratch/runtime/pipewire-0" ] || die "private pipewire did not start: see $run/pipewire.log"
   out="$(python3 -I "$DICTUS_HELPERS/mic.py" "$scratch" check)" || die "virtual mic check failed"
   ledger_set "$run" MIC 1
+  ledger_set "$run" SINK "$sink"
+  if [ "$sink" = 1 ]; then
+    setsid python3 -I "$DICTUS_HELPERS/mic.py" "$scratch" autolink < /dev/null > "$run/autolink.log" 2>&1 &
+    ledger_set "$run" AUTOLINK "$(pid_ref $!)"
+  fi
   report "$run" "$out"
 fi
 
