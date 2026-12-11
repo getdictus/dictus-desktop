@@ -6,7 +6,8 @@
 #   macos.sh <bin> <secs> <out-dir> [afplay volume 0..1, default 0.3]
 #
 # The first run asks for Microphone and System Audio Recording, for the app that launched this
-# script (Terminal, or the app hosting the shell). Recording starts once both are answered.
+# script (Terminal, or the app hosting the shell). Recording starts once both are answered;
+# the recorder's log is <out-dir>/record.log.
 set -euo pipefail
 bin="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")" secs="$2" out="$3" vol="${4:-0.3}"
 mkdir -p "$out"
@@ -20,9 +21,16 @@ with wave.open(path, "wb") as w:
     w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate)
     w.writeframes(b"\0\0" * 5 * rate + cycle * (secs // period + 1))
 PY
-afplay -v "$vol" -t "$((secs + 5))" "$out/feed.wav" &
+# Opening the streams waits for the permission prompts, so play only once both are open.
+"$bin" record --seconds "$secs" --out "$out" 2> "$out/record.log" &
+recorder=$!
+until grep -q '^others: ' "$out/record.log"; do
+  kill -0 "$recorder" 2> /dev/null || { cat "$out/record.log"; exit 1; }
+  sleep 1
+done
+afplay -v "$vol" -t "$secs" "$out/feed.wav" &
 player=$!
-"$bin" record --seconds "$secs" --out "$out"
+wait "$recorder"
 wait "$player"
 "$bin" analyze --dir "$out" > /dev/null
 python3 -I -c 'import json, sys; a = json.load(open(sys.argv[1])); print(json.dumps({k: {x: a[k][x] for x in ("rms_dbfs", "peak_dbfs")} for k in ("me", "others")} | {"markers": a["markers"]["drift"]}, indent=2))' "$out/analysis.json"

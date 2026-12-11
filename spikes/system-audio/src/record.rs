@@ -65,9 +65,11 @@ pub fn run(seconds: u64, out: &Path, checkpoint_secs: u64) -> Result<()> {
         );
     }
 
+    // Opening can block on a permission prompt (macOS), so the length counts from here.
+    let opened = Instant::now();
     let mut checkpoints = Vec::new();
-    let end = t0 + Duration::from_secs(seconds);
-    let mut next = t0 + Duration::from_secs(checkpoint_secs);
+    let end = opened + Duration::from_secs(seconds);
+    let mut next = opened + Duration::from_secs(checkpoint_secs);
     while Instant::now() < end {
         std::thread::sleep(next.min(end).saturating_duration_since(Instant::now()));
         if Instant::now() >= next {
@@ -87,6 +89,7 @@ pub fn run(seconds: u64, out: &Path, checkpoint_secs: u64) -> Result<()> {
         "started_unix_ms": started_unix_ms,
         "seconds": seconds,
         "out_rate": OUT_RATE,
+        "streams_open_ms_after_start": opened.duration_since(t0).as_secs_f64() * 1000.0,
         "me": finish(&me, t0, started_unix_ms),
         "others": finish(&others, t0, started_unix_ms),
         "drift": drift(&checkpoints),

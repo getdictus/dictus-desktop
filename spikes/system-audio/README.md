@@ -32,17 +32,17 @@ The bench scripts in `bench/` reproduce the tests below:
 
 ## Results per OS
 
-| Question                      | Linux                                                         | Windows                                                                    | macOS                                                                              |
-| ----------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| Mic and system audio together | Works                                                         | Works                                                                      | Blocked at the first-run permission prompts, left unanswered                       |
-| API                           | PulseAudio protocol, monitor source of the default sink       | WASAPI loopback on the default render endpoint                             | Core Audio process tap of the default output, in a private aggregate device        |
-| Crate                         | `cpal` 0.18.2, feature `pulseaudio` (pure Rust)               | `cpal` 0.18.2, default WASAPI host                                         | `cpal` 0.18.2, default CoreAudio host                                              |
-| Permission prompt             | None                                                          | None for loopback. The microphone follows the Windows privacy setting      | Two, for the app that launched the process: Microphone, and System Audio Recording |
-| Missing permission detectable | Not applicable                                                | Yes: `Initialize` fails with `E_ACCESSDENIED`                              | Not tested yet                                                                     |
-| Drift over 10 min, idle host  | 0 ms at 10 ms resolution (20 markers), 3.1 ms by sample count | Not measured on real hardware. The VM is clean for 250 s, then loses audio | Not measured yet                                                                   |
-| Drift under CPU load          | 70 ms (markers), 80 ms (sample count)                         | Up to 2.7 s in the VM                                                      | Not measured yet                                                                   |
-| Headphones vs speakers        | Not testable on this bench                                    | Not testable in the VM                                                     | Not tested. Only the built-in speakers were connected                              |
-| Usable "Me" / "Others" text   | Not run. Separation check passes                              | Not run                                                                    | Not run                                                                            |
+| Question                      | Linux                                                         | Windows                                                                    | macOS                                                                                                            |
+| ----------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Mic and system audio together | Works                                                         | Works                                                                      | Works                                                                                                            |
+| API                           | PulseAudio protocol, monitor source of the default sink       | WASAPI loopback on the default render endpoint                             | Core Audio process tap of the default output, in a private aggregate device                                      |
+| Crate                         | `cpal` 0.18.2, feature `pulseaudio` (pure Rust)               | `cpal` 0.18.2, default WASAPI host                                         | `cpal` 0.18.2, default CoreAudio host                                                                            |
+| Permission prompt             | None                                                          | None for loopback. The microphone follows the Windows privacy setting      | Two, for the app that launched the process: Microphone, and System Audio Recording. Opening waits for the answer |
+| Missing permission detectable | Not applicable                                                | Yes: `Initialize` fails with `E_ACCESSDENIED`                              | Unanswered prompt: the open fails after about 8.5 min (`Unknown property`). Refusal not tested                   |
+| Drift over 10 min, idle host  | 0 ms at 10 ms resolution (20 markers), 3.1 ms by sample count | Not measured on real hardware. The VM is clean for 250 s, then loses audio | 0 ms at 10 ms resolution (20 markers), 0.35 ms by sample count                                                   |
+| Drift under CPU load          | 70 ms (markers), 80 ms (sample count)                         | Up to 2.7 s in the VM                                                      | Not measured                                                                                                     |
+| Headphones vs speakers        | Not testable on this bench                                    | Not testable in the VM                                                     | Not tested. No headphones were connected                                                                         |
+| Usable "Me" / "Others" text   | Not run. Separation check passes                              | Not run                                                                    | Not run                                                                                                          |
 
 ### Linux
 
@@ -104,34 +104,36 @@ Microsoft documents that a loopback stream receives no packets while nothing pla
 
 ### macOS
 
-**Status.** The code is written and builds, but no recording has been made yet. Both captures stop at a first-run permission prompt, and on this shared Mac the prompts were left unanswered on purpose. The drift and level results wait for those two answers. `bench/macos.sh` runs the 10-minute test in one command once they are given.
-
-**What is in place.** cpal 0.18.2 opens the system audio the same way as on Windows: an input stream built on the default output device. Inside cpal (`src/host/coreaudio/macos/loopback.rs`), this creates a Core Audio process tap of all processes on that device. The tap is wrapped in a private aggregate device, and the stream reads from it. This needs macOS 14.6 or later. The test Mac is a MacBook Pro M1 on macOS 27.2.1, with the built-in microphone (44.1 kHz mono) and the built-in speakers (44.1 kHz stereo). No other crate and no Swift or Objective-C code is needed: cpal already depends on the `objc2` Core Audio bindings.
+**What works.** cpal 0.18.2 opens the system audio the same way as on Windows: an input stream built on the default output device. Inside cpal (`src/host/coreaudio/macos/loopback.rs`), this creates a Core Audio process tap of all processes on that device. The tap is wrapped in a private aggregate device, and the stream reads from it. This needs macOS 14.6 or later. No other crate and no Swift or Objective-C code is needed: cpal already depends on the `objc2` Core Audio bindings. The tap records every app, so `others.wav` also holds notification sounds.
 
 **Permission.** macOS asks for two separate permissions. Both go to the "responsible" app, the one that launched the process, not to the binary itself. In the test, macOS named T3 Code, the app hosting the shell. From Terminal, the prompts name Terminal. In Dictus, they will name Dictus.
 
-| Capture      | TCC service               | Seen in the TCC log                                                  |
-| ------------ | ------------------------- | -------------------------------------------------------------------- |
-| `me.wav`     | `kTCCServiceMicrophone`   | Prompting request when the built-in microphone is opened             |
-| `others.wav` | `kTCCServiceAudioCapture` | Prompting request (`preflight=no`) when cpal creates the process tap |
+| Capture      | TCC service               | When macOS asks                   |
+| ------------ | ------------------------- | --------------------------------- |
+| `me.wav`     | `kTCCServiceMicrophone`   | When the microphone is opened     |
+| `others.wav` | `kTCCServiceAudioCapture` | When cpal creates the process tap |
 
-The tap does not use the Screen Recording permission (`kTCCServiceScreenCapture`). The responsible app already had Screen Recording, and macOS still asked for System Audio Recording. The exact wording of the two dialogs was not captured.
+The tap does not use the Screen Recording permission (`kTCCServiceScreenCapture`). The responsible app already had Screen Recording, and macOS still asked for System Audio Recording. Once both were allowed, the next run opened both streams with no prompt.
+
+**Opening waits for the answer.** `build_input_stream` does not return while a prompt is open. For the microphone, it waits inside `AudioUnitSetProperty` on calls to `coreaudiod`, which time out every 30 s and are retried. After about 8.5 min with no answer, cpal gives up with `Unknown property`, which names neither the permission nor the prompt. This happened twice before the Microphone prompt was answered.
+
+**Refusal.** Not tested. It needs a permission to be turned off: in System Settings, Privacy & Security, turn off the app under Microphone (or under Screen & System Audio Recording, System Audio Recording Only), run `bench/macos.sh target/release/system-audio-spike 20 <dir>`, then turn it back on. The run would show whether a refused permission gives an error or silent tracks. `AVCaptureDevice.authorizationStatus(for: .audio)` reads the microphone state beforehand. No public status call for System Audio Recording was found in this spike.
 
 **Pitfalls found.**
 
-- **Opening a stream blocks until the user answers.** `build_input_stream` does not return while a prompt is open. For the microphone, it waits inside `AudioUnitSetProperty` on a call to `coreaudiod`. For the tap, it waits while the tap is created. A tap-only probe waited more than 40 s without an error. The real implementation must open both streams off the UI thread. It should ask for both permissions explicitly before the first recording, for example in onboarding, rather than at the moment a meeting starts.
+- **The open blocks with no useful error.** The real implementation must open both streams off the UI thread. It should ask for both permissions explicitly before the first recording, for example in onboarding, rather than when a meeting starts.
+- **The loopback track leads the microphone by a constant 60 ms.** The tap gets each sound before it goes through the speaker, the room and the microphone. The offset did not move in 10 minutes, so it is latency, not drift.
+- **The microphone gives a full-scale click when it opens.** The 0 dBFS peak of `me.wav` is that click.
 - **cpal taps the output only when that device has no input.** On a device that has both, such as some USB or Bluetooth headsets, cpal opens the device's own input instead of creating a tap. `others` would then record a second microphone. The spike refuses such a device with an error. The real implementation must create the tap itself for those devices, or check before opening.
 - **cpal sets the device's physical format to the stream config.** Opening the tap with any rate other than the output's own would change the rate the speakers play at. The spike opens it with `default_output_config()`.
-- A tap reports no "permission denied" error to cpal. Whether a refusal gives silence or an error is the next thing to check, along with how the app can read the state beforehand. `AVCaptureDevice.authorizationStatus(for: .audio)` covers the microphone. No public status call for System Audio Recording was found in this spike.
 
-**To finish on the Mac.** Answer the two prompts, then run:
+**Tests.** MacBook Pro M1, macOS 27.2.1, built-in microphone (44.1 kHz mono) and built-in speakers (44.1 kHz stereo), output volume 25 %. `bench/macos.sh` played only a 0.1 s, 3 kHz beep every 30 s, at `afplay -v 0.3`. The loopback track gets each beep digitally. The microphone hears it through the room.
 
-```bash
-cargo build --release
-bench/macos.sh target/release/system-audio-spike 600 <out-dir>
-```
+| Run           | Length | Markers (pairs) | Marker offset          | Drift (sample count)   | Stream errors |
+| ------------- | ------ | --------------- | ---------------------- | ---------------------- | ------------- |
+| Built-in, 25% | 600 s  | 20 / 20         | 60 ms, constant (0 ms) | max 0.35 ms (0.46 ppm) | 0 / 0         |
 
-The script plays only a short 3 kHz beep every 30 s through the speakers, at low volume, and prints the levels and the marker drift. Then run it once more with both permissions denied in System Settings, to record what a refusal returns.
+Both devices are on the same built-in clock, like the Linux bench. A USB microphone or Bluetooth headphones would each have their own clock, and were not tested. The first 357 s of each WAV are silence: the recorder pads both tracks from the moment it started, and it waited that long for the prompt. Since this run, the recording length counts from the moment both streams are open.
 
 ### Headphones vs speakers
 
@@ -143,10 +145,10 @@ Not run. It needs the app's engine, which lives in `src-tauri/`, and this spike 
 
 ## Recommendation for the real implementation
 
-1. **Use cpal 0.18 on all three OS.** `others` is the loopback of the default output: the monitor source on Linux, WASAPI loopback on Windows, the process tap on macOS 14.6+ (the code path is in place; recording waits for the permission prompts). This is one code path, with no extra native binding. The app is on cpal 0.16 today, so the upgrade is its own PR, after #90 and #102 land, because it touches the current recorder.
+1. **Use cpal 0.18 on all three OS.** `others` is the loopback of the default output: the monitor source on Linux, WASAPI loopback on Windows, the process tap on macOS 14.6+. This is one code path, with no extra native binding. The app is on cpal 0.16 today, so the upgrade is its own PR, after #90 and #102 land, because it touches the current recorder.
 2. **Place samples on a shared timeline by capture time, not by count.** Pad with silence when a stream reports a discontinuity, when its capture timestamps jump, or when loopback goes quiet because nothing plays. Store each track's start time, as `timing.json` does.
 3. **Linux.** Ask for a fixed buffer of about 20 ms. Create `~/.config/pulse/cookie` when it is missing. Watch the sample count against the clock, because audio lost here raises no error.
 4. **Windows.** Keep cpal's default buffer. Map `E_ACCESSDENIED` on the microphone to a message that opens Settings, Privacy, Microphone.
-5. **macOS.** Ask for Microphone and System Audio Recording explicitly before the first meeting, and open both streams off the UI thread, because opening blocks until the user answers. Declare a usage string for each permission in `Info.plist`. When the default output also has an input, create the tap directly instead of relying on cpal.
-6. **Before committing to the 100 ms target, measure drift on real hardware:** a Windows PC with a USB microphone, and Pierre's Mac. Both benches here share one clock for both tracks (Linux) or have an unreliable emulated sound card (Windows VM).
+5. **macOS.** Ask for Microphone and System Audio Recording explicitly before the first meeting, and open both streams off the UI thread, because opening blocks until the user answers and then fails with an unrelated error. Declare a usage string for each permission in `Info.plist`. When the default output also has an input, create the tap directly instead of relying on cpal.
+6. **Before committing to the 100 ms target, measure drift on real hardware:** a Windows PC with a USB microphone, and a Mac with a USB or Bluetooth device. The Linux and Mac benches share one clock for both tracks, and the Windows VM has an unreliable emulated sound card. On the Mac's built-in devices, drift over 10 min was 0 ms.
 7. **Recommend headphones in the meeting mode UI first.** Add echo cancellation only if Pierre's test shows the bleed hurts transcription.
