@@ -6,7 +6,7 @@ import { Check, Keyboard, Loader2, Mic, RotateCw } from "lucide-react";
 import { useModelStore } from "@/stores/modelStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { Button } from "../../ui/Button";
-import ModelCard, { type ModelCardStatus } from "../ModelCard";
+import { getTranslatedModelName } from "@/lib/utils/modelTranslation";
 import { StepFrame } from "./StepFrame";
 import {
   usePermissions,
@@ -36,14 +36,6 @@ const useModelPhase = (modelId: string, failed: boolean): ModelPhase => {
   return "verifying";
 };
 
-const CARD_STATUS: Record<ModelPhase, ModelCardStatus> = {
-  downloading: "downloading",
-  verifying: "verifying",
-  extracting: "extracting",
-  ready: "active",
-  failed: "downloadable",
-};
-
 const ICONS: Record<PermissionKind, typeof Mic> = {
   microphone: Mic,
   accessibility: Keyboard,
@@ -63,6 +55,7 @@ export const PermissionsStep: React.FC<PermissionsStepProps> = ({
   onNext,
 }) => {
   const { t } = useTranslation(["onboarding", "translation"]);
+  const { t: tDefault } = useTranslation();
   const model = useModelStore((s) => s.models.find((m) => m.id === modelId));
   const progress = useModelStore((s) => s.downloadProgress[modelId]);
   const speed = useModelStore((s) => s.downloadStats[modelId]?.speed);
@@ -134,6 +127,58 @@ export const PermissionsStep: React.FC<PermissionsStepProps> = ({
     );
   };
 
+  const renderModelStatus = () => {
+    if (phase === "failed" || selection === "failed") {
+      return (
+        <span className="flex items-center gap-2">
+          <span className="text-red-400">
+            {phase === "failed"
+              ? t("permissions.downloadFailed")
+              : t("permissions.selectFailed")}
+          </span>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={
+              phase === "failed" ? onRetryDownload : () => setSelection("idle")
+            }
+          >
+            {t("permissions.retry")}
+          </Button>
+        </span>
+      );
+    }
+    if (selection === "ok") {
+      return (
+        <span className="flex items-center gap-1.5 text-emerald-400">
+          <Check className="w-4 h-4" />
+          {t("permissions.modelReady")}
+        </span>
+      );
+    }
+    if (phase === "downloading") {
+      return (
+        <span className="text-text/50 tabular-nums">
+          {t("translation:modelSelector.downloading", {
+            percentage: Math.round(progress?.percentage ?? 0),
+          })}
+          {speed !== undefined &&
+            speed > 0 &&
+            ` · ${t("translation:modelSelector.downloadSpeed", {
+              speed: speed.toFixed(1),
+            })}`}
+        </span>
+      );
+    }
+    return (
+      <span className="text-text/50">
+        {phase === "extracting"
+          ? t("translation:modelSelector.extractingGeneric")
+          : t("translation:modelSelector.verifyingGeneric")}
+      </span>
+    );
+  };
+
   return (
     <StepFrame
       position={4}
@@ -158,44 +203,25 @@ export const PermissionsStep: React.FC<PermissionsStepProps> = ({
       }
     >
       {model && (
-        <div className="flex flex-col gap-2">
-          <ModelCard
-            model={model}
-            variant="featured"
-            status={CARD_STATUS[phase]}
-            onSelect={() => undefined}
-            downloadProgress={progress?.percentage ?? 0}
-            downloadSpeed={speed}
-            className="pointer-events-none"
-          />
-          {selection === "ok" && (
-            <div className="flex items-center gap-2 text-emerald-400 text-sm">
-              <Check className="w-4 h-4" />
-              {t("permissions.modelReady")}
-            </div>
-          )}
-          {selection === "failed" && (
-            <div className="flex items-center gap-3 text-sm">
-              <span className="text-red-400">
-                {t("permissions.selectFailed")}
-              </span>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setSelection("idle")}
-              >
-                {t("permissions.retry")}
-              </Button>
-            </div>
-          )}
-          {phase === "failed" && (
-            <div className="flex items-center gap-3 text-sm">
-              <span className="text-red-400">
-                {t("permissions.downloadFailed")}
-              </span>
-              <Button variant="secondary" size="sm" onClick={onRetryDownload}>
-                {t("permissions.retry")}
-              </Button>
+        <div className="w-full rounded-lg border border-mid-gray/20 p-3 flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-3 text-sm">
+            <span className="font-medium text-text">
+              {getTranslatedModelName(model, tDefault)}
+            </span>
+            {renderModelStatus()}
+          </div>
+          {phase !== "ready" && phase !== "failed" && (
+            <div className="h-1.5 bg-mid-gray/20 rounded-full overflow-hidden">
+              <div
+                className={`h-full bg-logo-primary rounded-full transition-all duration-300 ${
+                  phase === "downloading" ? "" : "w-full animate-pulse"
+                }`}
+                style={
+                  phase === "downloading"
+                    ? { width: `${progress?.percentage ?? 0}%` }
+                    : undefined
+                }
+              />
             </div>
           )}
         </div>
@@ -211,16 +237,16 @@ export const PermissionsStep: React.FC<PermissionsStepProps> = ({
           return (
             <div
               key={kind}
-              className="w-full p-4 rounded-lg bg-white/5 border border-mid-gray/20 flex items-center gap-4"
+              className="w-full p-3 rounded-lg bg-white/5 border border-mid-gray/20 flex items-center gap-3"
             >
-              <div className="p-3 rounded-full bg-logo-primary/20 shrink-0">
-                <Icon className="w-6 h-6 text-logo-primary" />
+              <div className="p-2 rounded-full bg-logo-primary/20 shrink-0">
+                <Icon className="w-5 h-5 text-logo-primary" />
               </div>
-              <div className="flex-1 min-w-0 flex flex-col gap-1">
+              <div className="flex-1 min-w-0 flex flex-col items-start gap-1">
                 <h3 className="font-medium text-text">
                   {t(`translation:onboarding.permissions.${kind}.title`)}
                 </h3>
-                <p className="text-sm text-text/60 mb-2">
+                <p className="text-xs text-text/60 mb-1">
                   {t(`translation:onboarding.permissions.${kind}.description`)}
                 </p>
                 {renderStatus(kind, statuses[kind])}

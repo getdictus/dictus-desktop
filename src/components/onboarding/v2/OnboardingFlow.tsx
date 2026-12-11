@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from "react";
-import { locale } from "@tauri-apps/plugin-os";
 import type { ModelInfo } from "@/bindings";
 import { useSettings } from "@/hooks/useSettings";
 import { useModelStore } from "@/stores/modelStore";
@@ -34,19 +33,17 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({ onFinish }) => {
   const [downloadFailed, setDownloadFailed] = useState(false);
 
   // Prefill the language: the saved one if the user already picked one
-  // (preview from Settings), else the system locale.
+  // (preview from Settings), else the app language, which defaults to the
+  // system locale.
   const savedLanguage = getSetting("selected_language");
+  const appLanguage = getSetting("app_language");
   useEffect(() => {
-    if (savedLanguage && savedLanguage !== "auto") {
-      setLanguage(savedLanguage);
-      return;
-    }
-    locale()
-      .then((systemLocale) =>
-        setLanguage(dictationLanguageForLocale(systemLocale)),
-      )
-      .catch(() => undefined);
-  }, [savedLanguage]);
+    setLanguage(
+      savedLanguage && savedLanguage !== "auto"
+        ? savedLanguage
+        : dictationLanguageForLocale(appLanguage ?? navigator.language),
+    );
+  }, [savedLanguage, appLanguage]);
 
   const startDownload = (modelId: string) => {
     setDownloadFailed(false);

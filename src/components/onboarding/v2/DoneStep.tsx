@@ -19,7 +19,7 @@ export const DoneStep: React.FC<{ onFinish: () => void }> = ({ onFinish }) => {
       }
     >
       <div className="flex flex-col items-center gap-3">
-        <kbd className="px-4 py-2 text-lg font-semibold rounded-lg border-2 border-logo-primary/40 bg-logo-primary/10 text-text">
+        <kbd className="font-sans px-4 py-2 text-lg font-semibold rounded-lg border-2 border-logo-primary/40 bg-logo-primary/10 text-text">
           {shortcut}
         </kbd>
         <p className="text-sm text-text/50">{t("done.hint")}</p>

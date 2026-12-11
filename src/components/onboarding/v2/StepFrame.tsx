@@ -23,9 +23,9 @@ export const StepFrame: React.FC<StepFrameProps> = ({
 }) => {
   const { t } = useTranslation("onboarding");
   return (
-    <div className="h-full w-full flex flex-col items-center px-6 py-8 gap-6 overflow-y-auto">
+    <div className="h-full w-full flex flex-col items-center px-6 py-5 gap-4 overflow-y-auto">
       <div className="flex flex-col items-center gap-3 shrink-0">
-        <DictusLogo width={140} />
+        <DictusLogo width={120} />
         <div
           className="flex items-center gap-1.5"
           role="progressbar"
@@ -54,7 +54,7 @@ export const StepFrame: React.FC<StepFrameProps> = ({
 
       <div className="w-full max-w-md flex-1 flex flex-col gap-5">
         <div className="text-center flex flex-col gap-2">
-          <h1 className="text-xl font-semibold text-text">{title}</h1>
+          <h1 className="text-lg font-semibold text-text">{title}</h1>
           {body && <p className="text-text/70">{body}</p>}
         </div>
         {children}
