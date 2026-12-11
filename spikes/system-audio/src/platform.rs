@@ -133,12 +133,14 @@ mod imp {
 
 #[cfg(target_os = "macos")]
 mod imp {
-    //! TODO(#119, macOS step on a Mac): cpal 0.18 CoreAudio documents loopback recording on
-    //! macOS 14.6+ (a Core Audio process tap behind an aggregate device) when an input stream is
-    //! built on an output device, like WASAPI. Try `others` = default_output_device() +
-    //! default_output_config() first, then record what the "Screen & System Audio Recording"
-    //! permission prompt looks like and what a denied permission returns.
-    use super::Source;
+    //! CoreAudio. "others" is a loopback capture of the default output device: cpal 0.18 builds
+    //! an input stream on an output-only device by creating a private Core Audio process tap of
+    //! all processes on that device, wrapped in a private aggregate device (macOS 14.6+,
+    //! `src/host/coreaudio/macos/loopback.rs` in cpal 0.18.2). The microphone needs the
+    //! Microphone permission and the tap needs System Audio Recording (kTCCServiceAudioCapture),
+    //! both granted to the app that launched the process. Until the user answers the prompt,
+    //! `build_input_stream` blocks.
+    use super::{label, Source};
     use anyhow::{bail, Context, Result};
     use cpal::traits::{DeviceTrait, HostTrait};
 
@@ -154,13 +156,29 @@ mod imp {
         let device = host.default_input_device().context("no default input")?;
         let config = device.default_input_config()?;
         Ok(Source {
-            label: super::label(&device),
+            label: label(&device),
             device,
             config,
         })
     }
 
-    pub fn others(_host: &cpal::Host) -> Result<Source> {
-        bail!("macOS system audio capture is not implemented yet (issue #119, macOS step)")
+    pub fn others(host: &cpal::Host) -> Result<Source> {
+        let device = host.default_output_device().context("no default output")?;
+        // cpal taps the device only when it has no input of its own. A device with both (some
+        // USB or Bluetooth headsets) would open its microphone instead of the system audio.
+        if device.supported_input_configs()?.next().is_some() {
+            bail!(
+                "default output {} also has an input: cpal would record that input, not a tap",
+                label(&device)
+            );
+        }
+        // Open with the output's own config: cpal sets the physical format of the device to the
+        // stream config, so any other rate would change what the speakers play at.
+        let config = device.default_output_config()?;
+        Ok(Source {
+            label: label(&device),
+            device,
+            config,
+        })
     }
 }
