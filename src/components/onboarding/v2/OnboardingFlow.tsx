@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import type { ModelInfo } from "@/bindings";
 import { useSettings } from "@/hooks/useSettings";
 import { useModelStore } from "@/stores/modelStore";
@@ -45,12 +46,32 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({ onFinish }) => {
     );
   }, [savedLanguage, appLanguage]);
 
+  // A download of the chosen model can fail or be cancelled whoever started
+  // it: this flow, or an earlier visit that is reused below. The backend
+  // reports both as events, which reach this listener either way.
+  const watchedModel = step.name === "permissions" ? step.modelId : null;
+  useEffect(() => {
+    if (!watchedModel) return;
+    const unlisteners = [
+      listen<{ model_id: string }>("model-download-failed", (event) => {
+        if (event.payload.model_id === watchedModel) setDownloadFailed(true);
+      }),
+      listen<string>("model-download-cancelled", (event) => {
+        if (event.payload === watchedModel) setDownloadFailed(true);
+      }),
+    ];
+    return () => {
+      unlisteners.forEach((p) => p.then((fn) => fn()));
+    };
+  }, [watchedModel]);
+
   const startDownload = (modelId: string) => {
     setDownloadFailed(false);
     downloadModel(modelId).then((ok) => setDownloadFailed(!ok));
   };
 
   const chooseModel = (model: ModelInfo) => {
+    setDownloadFailed(false);
     if (
       !model.is_downloaded &&
       !(model.id in useModelStore.getState().downloadingModels)

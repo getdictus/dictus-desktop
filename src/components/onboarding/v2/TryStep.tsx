@@ -16,23 +16,35 @@ export const TryStep: React.FC<{ onNext: () => void }> = ({ onNext }) => {
   const [text, setText] = useState("");
 
   // Arm the real global shortcut with pasting switched off, and put the
-  // user's paste method back when the step goes away.
+  // user's paste method back when the step goes away. If pasting cannot be
+  // switched off, every global shortcut stays off for the step: a dictation
+  // must never land in another app.
   useEffect(() => {
     let cancelled = false;
+    let suspended: Promise<boolean> = Promise.resolve(false);
     // Both are idempotent: the permission step or a returning session may
-    // already have run them.
-    const input = Promise.all([
-      commands.initializeEnigo(),
-      commands.initializeShortcuts(),
-    ]).catch((e) => console.warn("Failed to initialize input:", e));
-    Promise.all([beginTestDictation(), input])
+    // already have run them. They run first, so nothing registers a shortcut
+    // after the suspension below.
+    Promise.all([commands.initializeEnigo(), commands.initializeShortcuts()])
+      .catch((e) => console.warn("Failed to initialize input:", e))
+      .then(() => beginTestDictation())
       .then(() => !cancelled && setState("ready"))
       .catch((e) => {
         console.error("Failed to prepare the test dictation:", e);
-        if (!cancelled) setState("error");
+        if (cancelled) return;
+        suspended = commands
+          .suspendAllShortcuts()
+          .then((r) => r.status === "ok")
+          .catch(() => false);
+        setState("error");
       });
     return () => {
       cancelled = true;
+      void suspended
+        .then(async (s) => {
+          if (s) await commands.resumeAllShortcuts();
+        })
+        .catch((e) => console.warn("Failed to resume shortcuts:", e));
       endTestDictation().catch((e) =>
         console.warn("Failed to restore the paste method:", e),
       );
@@ -56,9 +68,11 @@ export const TryStep: React.FC<{ onNext: () => void }> = ({ onNext }) => {
       position={5}
       title={t("try.title")}
       body={
-        pushToTalk
-          ? t("try.pushToTalk", { shortcut })
-          : t("try.toggle", { shortcut })
+        state === "error"
+          ? t("try.error")
+          : pushToTalk
+            ? t("try.pushToTalk", { shortcut })
+            : t("try.toggle", { shortcut })
       }
       actions={
         text ? (
@@ -72,32 +86,34 @@ export const TryStep: React.FC<{ onNext: () => void }> = ({ onNext }) => {
         )
       }
     >
-      <div
-        aria-live="polite"
-        className={`min-h-32 w-full rounded-lg border-2 p-4 text-start transition-colors select-text ${
-          text
-            ? "border-emerald-500/50 bg-emerald-500/5 text-text"
-            : "border-dashed border-mid-gray/30 text-text/40"
-        }`}
-      >
-        {state === "arming" ? (
-          <Loader2 className="w-5 h-5 animate-spin" />
-        ) : state === "error" ? (
-          <span className="text-red-400">{t("try.error")}</span>
-        ) : (
-          text || t("try.placeholder")
-        )}
-      </div>
-      {text ? (
-        <div className="flex items-center gap-2 text-emerald-400 text-sm">
-          <Check className="w-4 h-4" />
-          {t("try.success")}
-        </div>
-      ) : (
-        <div className="flex items-center gap-2 text-text/50 text-xs">
-          <ShieldCheck className="w-4 h-4 shrink-0" />
-          {t("try.safeNote")}
-        </div>
+      {state !== "error" && (
+        <>
+          <div
+            aria-live="polite"
+            className={`min-h-32 w-full rounded-lg border-2 p-4 text-start transition-colors select-text ${
+              text
+                ? "border-emerald-500/50 bg-emerald-500/5 text-text"
+                : "border-dashed border-mid-gray/30 text-text/40"
+            }`}
+          >
+            {state === "arming" ? (
+              <Loader2 className="w-5 h-5 animate-spin" />
+            ) : (
+              text || t("try.placeholder")
+            )}
+          </div>
+          {text ? (
+            <div className="flex items-center gap-2 text-emerald-400 text-sm">
+              <Check className="w-4 h-4" />
+              {t("try.success")}
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 text-text/50 text-xs">
+              <ShieldCheck className="w-4 h-4 shrink-0" />
+              {t("try.safeNote")}
+            </div>
+          )}
+        </>
       )}
     </StepFrame>
   );

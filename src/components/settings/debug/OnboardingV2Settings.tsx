@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
@@ -20,6 +20,23 @@ export const OnboardingV2Settings: React.FC = () => {
   const { t } = useTranslation("onboarding");
   const [enabled, setEnabled] = useState(isOnboardingV2Enabled);
   const [previewing, setPreviewing] = useState(false);
+  const openButton = useRef<HTMLDivElement>(null);
+  const dialog = useRef<HTMLDivElement>(null);
+
+  // The preview is modal: the settings under it leave the tab order and the
+  // accessibility tree, and focus goes back to Open when it closes.
+  useEffect(() => {
+    if (!previewing) return;
+    const root = document.getElementById("root");
+    root?.setAttribute("inert", "");
+    root?.setAttribute("aria-hidden", "true");
+    dialog.current?.focus();
+    return () => {
+      root?.removeAttribute("inert");
+      root?.removeAttribute("aria-hidden");
+      openButton.current?.querySelector("button")?.focus();
+    };
+  }, [previewing]);
 
   return (
     <>
@@ -41,14 +58,23 @@ export const OnboardingV2Settings: React.FC = () => {
           descriptionMode="tooltip"
           grouped={true}
         >
-          <Button variant="secondary" onClick={() => setPreviewing(true)}>
-            {t("debug.preview.open")}
-          </Button>
+          <div ref={openButton}>
+            <Button variant="secondary" onClick={() => setPreviewing(true)}>
+              {t("debug.preview.open")}
+            </Button>
+          </div>
         </SettingContainer>
       )}
       {previewing &&
         createPortal(
-          <div className="fixed inset-0 z-[100] bg-background">
+          <div
+            ref={dialog}
+            role="dialog"
+            aria-modal="true"
+            aria-label={t("debug.preview.label")}
+            tabIndex={-1}
+            className="fixed inset-0 z-[100] bg-background outline-none"
+          >
             <OnboardingFlow onFinish={() => setPreviewing(false)} />
             <button
               type="button"

@@ -27,7 +27,7 @@
     "downloadFailed": "The download did not finish.",
     "retry": "Try again",
     "waitingForModel": "You can continue once the model is ready.",
-    "waitingForPermissions": "Allow both permissions to continue.",
+    "waitingForPermissions": "Allow the permissions above to continue.",
     "selectFailed": "Dictus could not load this model."
   },
   "try": {

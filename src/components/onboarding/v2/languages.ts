@@ -18,6 +18,10 @@ export const languageName = (code: string, uiLanguage: string): string => {
   return LANGUAGES.find((l) => l.value === code)?.label ?? code;
 };
 
+// Locale codes that name a dictation language under another code: Norwegian
+// Bokmål is "nb" in system locales and "no" in the dictation list.
+const LOCALE_ALIASES: Record<string, string> = { nb: "no" };
+
 /** Maps a system locale such as "fr-FR" or "zh-TW" to a dictation language. */
 export const dictationLanguageForLocale = (
   systemLocale: string | null | undefined,
@@ -31,7 +35,8 @@ export const dictationLanguageForLocale = (
     (l) => l.value.toLowerCase() === normalized,
   );
   if (exact) return exact.value;
-  const prefix = normalized.split("-")[0];
+  const base = normalized.split("-")[0];
+  const prefix = LOCALE_ALIASES[base] ?? base;
   return (
     DICTATION_LANGUAGES.find((l) => l.value.toLowerCase() === prefix)?.value ??
     "en"
