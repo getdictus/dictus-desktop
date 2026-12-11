@@ -1,0 +1,11 @@
+system-audio-spike.exe : Error: me: open wasapi:{0.0.1.00000000}.{b01e3ce1-fee5-454c-8414-3e347a56c7ed} with Default
+At C:\Users\Public\sa119\windows-guest.ps1:23 char:1
++ & $exe record --seconds $Seconds --out $out *> (Join-Path $out 'recor ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Error: me: open...d} with Default:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+
+Caused by:
+    Failed to initialize audio client: Access is denied. (os error -2147024891)
+record exit 1
