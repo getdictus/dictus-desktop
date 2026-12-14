@@ -1,0 +1,134 @@
+{
+  "what": "History: the first 60 s run, before the start settling window. Me started 225 ms late and ran 215 ms longer than Others, because the microphone's first callbacks queued while the system audio tap was created. This is what the settling window and the stop cut-off fix; macos-60s.json is the run on the final code.",
+  "beep_offsets_me_minus_others_ms": [
+    225.0,
+    225.0,
+    225.0,
+    225.0,
+    225.0,
+    225.0,
+    225.0,
+    225.0,
+    225.0,
+    225.0,
+    225.0,
+    225.0
+  ],
+  "highest_status_level": {
+    "me": 0.0747353658080101,
+    "others": 0.26574766635894775
+  },
+  "me": {
+    "beep_onsets_ms": [
+      1470.0,
+      6470.0,
+      11470.0,
+      16470.0,
+      21470.0,
+      26470.0,
+      31470.0,
+      36470.0,
+      41470.0,
+      46470.0,
+      51470.0,
+      56470.0
+    ],
+    "chunks": [
+      {
+        "file": "me-000.wav",
+        "samples": 960000
+      },
+      {
+        "file": "me-001.wav",
+        "samples": 7250
+      }
+    ],
+    "duration_s": 60.453125,
+    "peak_dbfs": -22.67560397111824,
+    "rms_dbfs": -45.88893140945516,
+    "samples": 967250
+  },
+  "meeting_json": {
+    "chunk_seconds": 60,
+    "finished": true,
+    "report": {
+      "elapsed_ms": 60238,
+      "folder": "<scratch>/meetings/2026-12-14_11-32-14",
+      "me": {
+        "device": "Micro MacBook Pro",
+        "device_rate": 44100,
+        "error": null,
+        "level": 0.00819453876465559,
+        "lost_ms": 0,
+        "stream_errors": 0,
+        "written_ms": 60453
+      },
+      "others": {
+        "device": "Haut-parleurs MacBook Pro",
+        "device_rate": 44100,
+        "error": null,
+        "level": 0.0,
+        "lost_ms": 0,
+        "stream_errors": 0,
+        "written_ms": 60238
+      }
+    },
+    "sample_rate": 16000,
+    "started_at": "2026-12-14T11:32:14.358125+01:00"
+  },
+  "open_ms": 453,
+  "others": {
+    "beep_onsets_ms": [
+      1245.0,
+      6245.0,
+      11245.0,
+      16245.0,
+      21245.0,
+      26245.0,
+      31245.0,
+      36245.0,
+      41245.0,
+      46245.0,
+      51245.0,
+      56245.0
+    ],
+    "chunks": [
+      {
+        "file": "others-000.wav",
+        "samples": 960000
+      },
+      {
+        "file": "others-001.wav",
+        "samples": 3808
+      }
+    ],
+    "duration_s": 60.238,
+    "peak_dbfs": -11.540340706970117,
+    "rms_dbfs": -39.17709655247461,
+    "samples": 963808
+  },
+  "seconds_requested": 60,
+  "status_at_stop": {
+    "elapsed_ms": 60238,
+    "folder": "<scratch>/meetings/2026-12-14_11-32-14",
+    "me": {
+      "device": "Micro MacBook Pro",
+      "device_rate": 44100,
+      "error": null,
+      "level": 0.00819453876465559,
+      "lost_ms": 0,
+      "stream_errors": 0,
+      "written_ms": 60453
+    },
+    "others": {
+      "device": "Haut-parleurs MacBook Pro",
+      "device_rate": 44100,
+      "error": null,
+      "level": 0.0,
+      "lost_ms": 0,
+      "stream_errors": 0,
+      "written_ms": 60238
+    }
+  },
+  "tracks_same_length": false
+}

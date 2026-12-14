@@ -1,0 +1,80 @@
+{
+  "what": "5 runs of 3 s, no sound played, final code (both devices open in parallel)",
+  "runs": [
+    {
+      "run": "run1",
+      "open_ms": 284,
+      "me_s": 3.0996875,
+      "others_s": 3.0996875,
+      "same_length": true,
+      "lost_ms": [
+        0,
+        0
+      ],
+      "errors": [
+        null,
+        null
+      ]
+    },
+    {
+      "run": "run2",
+      "open_ms": 288,
+      "me_s": 3.131875,
+      "others_s": 3.131875,
+      "same_length": true,
+      "lost_ms": [
+        0,
+        0
+      ],
+      "errors": [
+        null,
+        null
+      ]
+    },
+    {
+      "run": "run3",
+      "open_ms": 253,
+      "me_s": 3.094375,
+      "others_s": 3.094375,
+      "same_length": true,
+      "lost_ms": [
+        0,
+        0
+      ],
+      "errors": [
+        null,
+        null
+      ]
+    },
+    {
+      "run": "run4",
+      "open_ms": 258,
+      "me_s": 3.0819375,
+      "others_s": 3.0819375,
+      "same_length": true,
+      "lost_ms": [
+        0,
+        0
+      ],
+      "errors": [
+        null,
+        null
+      ]
+    },
+    {
+      "run": "run5",
+      "open_ms": 308,
+      "me_s": 3.1040625,
+      "others_s": 3.1040625,
+      "same_length": true,
+      "lost_ms": [
+        0,
+        0
+      ],
+      "errors": [
+        null,
+        null
+      ]
+    }
+  ]
+}

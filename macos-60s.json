@@ -1,0 +1,134 @@
+{
+  "what": "60 s through MeetingRecorder (cargo run --example meeting_capture -- --seconds 60 --out <dir> --play) on an M1, macOS 27.2, while afplay played a 1 kHz beep every 5 s at volume 0.2 through the built-in speakers. Final code of the PR, after the review fixes.",
+  "beep_check": "The onset detector of the example found 12 beeps in Others and 11 aligned in Me (+50 ms, one at +55 ms): a short room noise at 44.905 s in Me (1 kHz energy 12, against about 245 for a beep) masked the next onset. Measured directly in me-000.wav, the 46.265 s beep is there (1 kHz energy 243), 50 ms after Others like the other 11.",
+  "beep_offsets_me_minus_others_ms": [
+    55.0,
+    50.0,
+    50.0,
+    50.0,
+    50.0,
+    50.0,
+    50.0,
+    50.0,
+    50.0,
+    50.0,
+    50.0
+  ],
+  "highest_status_level": {
+    "me": 0.21244844794273376,
+    "others": 0.10053901374340057
+  },
+  "me": {
+    "beep_onsets_ms": [
+      1265.0,
+      6260.0,
+      11260.0,
+      16260.0,
+      21260.0,
+      26260.0,
+      31260.0,
+      36260.0,
+      41260.0,
+      44905.0,
+      51260.0,
+      56260.0
+    ],
+    "chunks": [
+      {
+        "file": "me-000.wav",
+        "samples": 960000
+      },
+      {
+        "file": "me-001.wav",
+        "samples": 3705
+      }
+    ],
+    "duration_s": 60.2315625,
+    "peak_dbfs": -13.455300947618209,
+    "rms_dbfs": -42.11684889443024,
+    "samples": 963705
+  },
+  "meeting_json": {
+    "chunk_seconds": 60,
+    "finished": true,
+    "report": {
+      "elapsed_ms": 60231,
+      "folder": "<scratch>/proof2/meetings/2026-12-14_11-53-40",
+      "me": {
+        "device": "Micro MacBook Pro",
+        "device_rate": 44100,
+        "error": null,
+        "level": 0.006576453801244497,
+        "lost_ms": 0,
+        "stream_errors": 0,
+        "written_ms": 60231
+      },
+      "others": {
+        "device": "Haut-parleurs MacBook Pro",
+        "device_rate": 44100,
+        "error": null,
+        "level": 0.0,
+        "lost_ms": 0,
+        "stream_errors": 0,
+        "written_ms": 60231
+      }
+    },
+    "sample_rate": 16000,
+    "started_at": "2026-12-14T11:53:40.522612+01:00"
+  },
+  "open_ms": 374,
+  "others": {
+    "beep_onsets_ms": [
+      1210.0,
+      6210.0,
+      11210.0,
+      16210.0,
+      21210.0,
+      26210.0,
+      31210.0,
+      36210.0,
+      41210.0,
+      46210.0,
+      51210.0,
+      56210.0
+    ],
+    "chunks": [
+      {
+        "file": "others-000.wav",
+        "samples": 960000
+      },
+      {
+        "file": "others-001.wav",
+        "samples": 3705
+      }
+    ],
+    "duration_s": 60.2315625,
+    "peak_dbfs": -19.985962088492492,
+    "rms_dbfs": -40.01843889002048,
+    "samples": 963705
+  },
+  "seconds_requested": 60,
+  "status_at_stop": {
+    "elapsed_ms": 60231,
+    "folder": "<scratch>/proof2/meetings/2026-12-14_11-53-40",
+    "me": {
+      "device": "Micro MacBook Pro",
+      "device_rate": 44100,
+      "error": null,
+      "level": 0.006576453801244497,
+      "lost_ms": 0,
+      "stream_errors": 0,
+      "written_ms": 60231
+    },
+    "others": {
+      "device": "Haut-parleurs MacBook Pro",
+      "device_rate": 44100,
+      "error": null,
+      "level": 0.0,
+      "lost_ms": 0,
+      "stream_errors": 0,
+      "written_ms": 60231
+    }
+  },
+  "tracks_same_length": true
+}
