@@ -1,0 +1,4 @@
+[2026-12-15][09:23:21][dictus_app_lib::managers::transcription][INFO] Transcription completed in 41353ms
+[2026-12-15][09:25:23][dictus_app_lib::managers::transcription][INFO] Transcription completed in 39813ms
+[2026-12-15][09:27:15][dictus_app_lib::managers::transcription][INFO] Transcription completed in 80036ms
+[2026-12-15][09:28:48][dictus_app_lib::managers::transcription][INFO] Transcription completed in 80008ms

@@ -1,0 +1,4 @@
+run 1: "Bonjour, je teste la dictée. A la ligne c'est un point de vue intéressant. Est-ce que ça marche ?"
+run 2: 'Hello comma, this is a test period new line, we need a period of time to decide question mark.'
+run 3: "Bonjour, je teste la dictée. A la ligne, c'est un point de vue intéressant. Est-ce que ça marche ?"
+run 4: 'Hello, comma, this is a test period new line. We need a period of time to decide, question mark.'
