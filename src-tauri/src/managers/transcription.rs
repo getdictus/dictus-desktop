@@ -614,7 +614,11 @@ impl TranscriptionManager {
             translation_note
         );
 
-        let final_result = filtered_result;
+        let final_result = crate::spoken_punctuation::apply(
+            &filtered_result,
+            &validated_language,
+            settings.translate_to_english,
+        );
 
         if final_result.is_empty() {
             info!("Transcription result is empty");
