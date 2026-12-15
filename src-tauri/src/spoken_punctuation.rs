@@ -382,6 +382,18 @@ fn tokenize(text: &str) -> Vec<Word> {
     words
 }
 
+/// "(hello period)" gives "(hello.)". French « » keeps its inner space.
+fn starts_with_closing_delimiter(s: &str) -> bool {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(')' | ']' | '}' | '”' | '’') => true,
+        Some('"' | '\'') => chars
+            .next()
+            .is_none_or(|c| c.is_whitespace() || c.is_ascii_punctuation()),
+        _ => false,
+    }
+}
+
 fn is_inline_space(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\u{a0}' | '\u{202f}')
 }
@@ -498,6 +510,8 @@ fn blocked(text: &str, words: &[Word], i: usize, rule: &Rule) -> bool {
 struct EmittedMark {
     start: usize,
     mark: Mark,
+    /// "point à la ligne": a mark that replaces this one keeps the line break.
+    line_break_after: bool,
 }
 
 struct Rewriter<'a> {
@@ -556,6 +570,7 @@ impl<'a> Rewriter<'a> {
         };
         self.flush(gap_start);
         let gap = &self.text[gap_start..cue_start];
+        let mut line_break_after = mark == Mark::PeriodLineBreak;
 
         if mark.is_punctuation() {
             let kept: String = gap
@@ -567,6 +582,7 @@ impl<'a> Rewriter<'a> {
                 if let Some(prev) = self.last_mark.take() {
                     if prev.mark.is_punctuation() {
                         self.out.truncate(prev.start);
+                        line_break_after = prev.line_break_after;
                     }
                 }
             } else {
@@ -576,27 +592,34 @@ impl<'a> Rewriter<'a> {
             self.push(gap.trim_end_matches(is_inline_space));
         }
 
-        self.emit(mark, rule.language);
+        self.emit(mark, rule.language, line_break_after);
         self.copied_to = self.text[cue_end..]
             .char_indices()
             .find(|&(_, c)| !is_inline_space(c) && !mark.absorbs_after().contains(&c))
             .map_or(self.text.len(), |(offset, _)| cue_end + offset);
         self.capitalize_at = words
             .get(next)
-            .filter(|_| mark.capitalizes_next())
+            .filter(|_| mark.capitalizes_next() || line_break_after)
             .map(|w| w.start);
         self.converted = true;
     }
 
-    fn emit(&mut self, mark: Mark, language: &Language) {
+    fn emit(&mut self, mark: Mark, language: &Language, line_break_after: bool) {
         let start = self.out.len();
         let at_line_start = self.out.is_empty() || self.out.ends_with('\n');
         if mark.is_high() && language.space_before_high_marks && !at_line_start {
             self.out.push(' ');
         }
         self.out.push_str(mark.glyph());
-        self.last_mark = Some(EmittedMark { start, mark });
-        self.separator_pending = !mark.glyph().ends_with('\n');
+        if line_break_after && !self.out.ends_with('\n') {
+            self.out.push('\n');
+        }
+        self.last_mark = Some(EmittedMark {
+            start,
+            mark,
+            line_break_after,
+        });
+        self.separator_pending = !self.out.ends_with('\n');
     }
 
     fn flush(&mut self, to: usize) {
@@ -625,7 +648,11 @@ impl<'a> Rewriter<'a> {
             return;
         }
         let at_line_start = self.out.is_empty() || self.out.ends_with('\n');
-        if self.separator_pending && !at_line_start && !s.starts_with('\n') {
+        if self.separator_pending
+            && !at_line_start
+            && !s.starts_with('\n')
+            && !starts_with_closing_delimiter(s)
+        {
             self.out.push(' ');
         }
         self.out.push_str(s);
@@ -1087,6 +1114,49 @@ mod tests {
             "Hello, comma, this is a test. Period. New line. We need a period of time to decide, question mark?",
             "Hello, this is a test.\nWe need a period of time to decide?",
             "EN demo with Whisper punctuation",
+        ),
+        // Review fixes
+        (
+            "fr",
+            false,
+            "fin point à la ligne virgule suite",
+            "fin,\nSuite",
+            "a mark replacing point à la ligne keeps its line break",
+        ),
+        (
+            "fr",
+            false,
+            "fin point à la ligne virgule point suite",
+            "fin.\nSuite",
+            "the line break survives a second replacement",
+        ),
+        (
+            "en",
+            false,
+            "(hello period)",
+            "(hello.)",
+            "no space before a closing parenthesis",
+        ),
+        (
+            "en",
+            false,
+            "she said \"done period\" and left",
+            "she said \"done.\" And left",
+            "no space before a closing quote",
+        ),
+        (
+            "en",
+            false,
+            "it was “over period” then",
+            "it was “over.” Then",
+            "no space before a curly closing quote",
+        ),
+        (
+            "fr",
+            false,
+            "il a dit « c'est fini point » puis",
+            "il a dit « c'est fini. » Puis",
+            "French guillemets keep their inner space",
         ),
         // Other
         (
