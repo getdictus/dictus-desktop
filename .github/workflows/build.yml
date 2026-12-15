@@ -178,6 +178,34 @@ jobs:
           Write-Host "Verifying glslc..."
           & (Join-Path $binPath "glslc.exe") --version
 
+      # setup-vulkan-sdk runs `unzip -d DIR FILE` (for ninja-win.zip) on a cache
+      # miss, but the windows-11-arm image dropped unzip from Git Bash (20261207).
+      # Shim it with Windows' built-in bsdtar, which reads zip files.
+      - name: Provide unzip shim (Windows ARM64)
+        if: contains(inputs.platform, 'windows') && contains(inputs.target, 'aarch64')
+        shell: bash
+        run: |
+          if command -v unzip >/dev/null 2>&1; then
+            echo "unzip found at $(command -v unzip), no shim needed"
+            exit 0
+          fi
+          shim_dir="$RUNNER_TEMP/unzip-shim"
+          mkdir -p "$shim_dir"
+          cat > "$shim_dir/unzip" <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if [ "$#" -ne 3 ] || [ "$1" != "-d" ]; then
+            echo "unzip shim: only 'unzip -d DIR FILE' is supported, got: unzip $*" >&2
+            exit 2
+          fi
+          mkdir -p "$2"
+          echo "unzip shim: extracting $3 to $2"
+          /c/Windows/System32/tar.exe -xvf "$(cygpath -w "$3")" -C "$(cygpath -w "$2")"
+          EOF
+          chmod +x "$shim_dir/unzip"
+          cygpath -w "$shim_dir" >> "$GITHUB_PATH"
+          echo "unzip shim installed in $shim_dir"
+
       - name: Build Vulkan SDK headers and libs (Windows ARM64)
         if: contains(inputs.platform, 'windows') && contains(inputs.target, 'aarch64')
         uses: humbletim/setup-vulkan-sdk@v1.2.1
