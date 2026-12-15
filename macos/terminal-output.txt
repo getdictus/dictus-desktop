@@ -1,0 +1,36 @@
+# macOS 27.2.1, Apple M1 Pro, Metal | dictus-desktop d8f8838 | MODELS=~/Library/Application Support/com.dictus.desktop.dev/models
+$ cargo run --example proof_127 -- "$MODELS/ggml-large-v3-turbo.bin" fr-FR fr:audio/fr-spoken-punctuation.wav en:audio/en-spoken-punctuation.wav auto:audio/fr-spoken-punctuation.wav auto:audio/en-spoken-punctuation.wav
+model: $MODELS/ggml-large-v3-turbo.bin (loaded in 11.5s)
+app_language (filler-word filter): fr-FR
+
+=== language = fr   file = fr-spoken-punctuation.wav   (6.7s audio, 1.6s)
+raw Whisper : "Bonjour, je teste la dictée. A la ligne c'est un point de vue intéressant. Est-ce que ça marche ?"
+filtered    : "Bonjour, je teste la dictée. A la ligne c'est un point de vue intéressant. Est-ce que ça marche ?"
+converted   : "Bonjour, je teste la dictée.\nC'est un point de vue intéressant. Est-ce que ça marche ?"
+converted, as displayed:
+  | Bonjour, je teste la dictée.
+  | C'est un point de vue intéressant. Est-ce que ça marche ?
+
+=== language = en   file = en-spoken-punctuation.wav   (5.3s audio, 0.9s)
+raw Whisper : "hello comma this is a test period new line we need a period of time to decide question mark"
+filtered    : "hello comma this is a test period new line we need a period of time to decide question mark"
+converted   : "hello, this is a test.\nWe need a period of time to decide?"
+converted, as displayed:
+  | hello, this is a test.
+  | We need a period of time to decide?
+
+=== language = auto   file = fr-spoken-punctuation.wav   (6.7s audio, 1.8s)
+raw Whisper : "Bonjour, je teste la dictée.A la ligne c'est un point de vue intéressant.Est-ce que ça marche ?"
+filtered    : "Bonjour, je teste la dictée.A la ligne c'est un point de vue intéressant.Est-ce que ça marche ?"
+converted   : "Bonjour, je teste la dictée.\nC'est un point de vue intéressant.Est-ce que ça marche ?"
+converted, as displayed:
+  | Bonjour, je teste la dictée.
+  | C'est un point de vue intéressant.Est-ce que ça marche ?
+
+=== language = auto   file = en-spoken-punctuation.wav   (5.3s audio, 1.7s)
+raw Whisper : "Hello comma this is a test period new line we need a period of time to decide question mark."
+filtered    : "Hello comma this is a test period new line we need a period of time to decide question mark."
+converted   : "Hello, this is a test.\nWe need a period of time to decide?"
+converted, as displayed:
+  | Hello, this is a test.
+  | We need a period of time to decide?
