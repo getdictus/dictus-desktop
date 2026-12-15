@@ -64,6 +64,9 @@ struct Cue {
     mark: Mark,
     blocked_prev: &'static [&'static str],
     blocked_next: &'static [&'static str],
+    /// Whisper writes "À la ligne" as "A la ligne" at the start of a sentence;
+    /// anywhere else "a la ligne" is the verb ("il a la ligne fixe").
+    sentence_start_only: bool,
 }
 
 const fn cue(words: &'static [&'static str], mark: Mark) -> Cue {
@@ -72,6 +75,7 @@ const fn cue(words: &'static [&'static str], mark: Mark) -> Cue {
         mark,
         blocked_prev: &[],
         blocked_next: &[],
+        sentence_start_only: false,
     }
 }
 
@@ -144,6 +148,15 @@ static FRENCH: Language = Language {
         },
         cue(&["nouveau", "paragraphe"], Mark::Paragraph),
         cue(&["point", "à", "la", "ligne"], Mark::PeriodLineBreak),
+        Cue {
+            blocked_next: FR_LINE_NEXT,
+            sentence_start_only: true,
+            ..cue(&["a", "la", "ligne"], Mark::LineBreak)
+        },
+        Cue {
+            sentence_start_only: true,
+            ..cue(&["point", "a", "la", "ligne"], Mark::PeriodLineBreak)
+        },
     ],
     blocked_prev: &[
         "le",
@@ -476,8 +489,17 @@ fn rules_for(language: &str, translate_to_english: bool, words: &[Word]) -> Vec<
     rules
 }
 
-fn longest_match(text: &str, words: &[Word], i: usize, rules: &[Rule]) -> Option<Rule> {
+fn longest_match(
+    text: &str,
+    words: &[Word],
+    i: usize,
+    rules: &[Rule],
+    at_sentence_start: bool,
+) -> Option<Rule> {
     rules.iter().copied().find(|rule| {
+        if rule.cue.sentence_start_only && !at_sentence_start {
+            return false;
+        }
         let candidate = match words.get(i..i + rule.cue.words.len()) {
             Some(candidate) => candidate,
             None => return false,
@@ -541,7 +563,13 @@ impl<'a> Rewriter<'a> {
     fn run(mut self, words: &[Word], rules: &[Rule]) -> String {
         let mut i = 0;
         while i < words.len() {
-            match longest_match(self.text, words, i, rules) {
+            let at_sentence_start = self.capitalize_at == Some(words[i].start)
+                || self.text[..words[i].start]
+                    .trim_end_matches(is_inline_space)
+                    .chars()
+                    .next_back()
+                    .is_none_or(|c| matches!(c, '.' | '?' | '!' | '…' | '\n'));
+            match longest_match(self.text, words, i, rules, at_sentence_start) {
                 None => i += 1,
                 Some(rule) => {
                     if !blocked(self.text, words, i, &rule) {
@@ -1157,6 +1185,91 @@ mod tests {
             "il a dit « c'est fini point » puis",
             "il a dit « c'est fini. » Puis",
             "French guillemets keep their inner space",
+        ),
+        // Unaccented "A la ligne" at the start of a sentence
+        (
+            "fr",
+            false,
+            "Bonjour, je teste la dictée. A la ligne c'est un point de vue intéressant. Est-ce que ça marche ?",
+            "Bonjour, je teste la dictée.\nC'est un point de vue intéressant. Est-ce que ça marche ?",
+            "Whisper Turbo output of the FR demo: its own period stays, no double period",
+        ),
+        (
+            "fr",
+            false,
+            "la dictée. A la ligne, c'est fini",
+            "la dictée.\nC'est fini",
+            "comma after the cue is absorbed",
+        ),
+        (
+            "fr",
+            false,
+            "fin. a la ligne suite",
+            "fin.\nSuite",
+            "lowercase unaccented cue after a period",
+        ),
+        (
+            "fr",
+            false,
+            "fin ? A la ligne suite",
+            "fin ?\nSuite",
+            "after a question mark",
+        ),
+        (
+            "fr",
+            false,
+            "fin\nA la ligne suite",
+            "fin\n\nSuite",
+            "after a line break",
+        ),
+        (
+            "fr",
+            false,
+            "A la ligne suite",
+            "\nSuite",
+            "at the start of the text",
+        ),
+        (
+            "fr",
+            false,
+            "fin. Point a la ligne suite",
+            "fin.\nSuite",
+            "unaccented point à la ligne at a sentence start replaces Whisper's period",
+        ),
+        (
+            "fr",
+            false,
+            "fin point a la ligne suite",
+            "fin.\nSuite",
+            "a period emitted by a cue starts a sentence too",
+        ),
+        (
+            "fr",
+            false,
+            "il a la ligne fixe",
+            "il a la ligne fixe",
+            "mid-sentence a la ligne is the verb avoir",
+        ),
+        (
+            "fr",
+            false,
+            "Il a la ligne. A la ligne de départ",
+            "Il a la ligne. A la ligne de départ",
+            "verb mid-sentence; de after the cue at a sentence start",
+        ),
+        (
+            "fr",
+            false,
+            "le point a la ligne suivante",
+            "le point a la ligne suivante",
+            "unaccented point a la ligne mid-sentence is not a cue",
+        ),
+        (
+            "auto",
+            false,
+            "Bonjour, je teste la dictée. A la ligne, c'est un point de vue intéressant. Est-ce que ça marche ?",
+            "Bonjour, je teste la dictée.\nC'est un point de vue intéressant. Est-ce que ça marche ?",
+            "Whisper Turbo auto output of the FR demo",
         ),
         // Other
         (
