@@ -1,0 +1,2 @@
+run 1: "Bonjour, je teste la dictée. A la ligne c'est un point de vue intéressant. Est-ce que ça marche ?"
+run 2: "Bonjour virgule je teste la dictée. A la ligne c'est un point de vue intéressant. Est-ce que ça marche ?"

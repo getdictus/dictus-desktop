@@ -1,0 +1,4 @@
+1|'Bonjour, je teste la dictée.
+C''est un point de vue intéressant. Est-ce que ça marche ?'
+2|'Bonjour, je teste la dictée.
+C''est un point de vue intéressant. Est-ce que ça marche ?'
