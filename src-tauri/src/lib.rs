@@ -21,6 +21,7 @@ mod primary_selection;
 mod settings;
 mod shortcut;
 mod signal_handle;
+mod spoken_punctuation;
 mod transcription_coordinator;
 mod tray;
 mod tray_i18n;
