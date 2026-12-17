@@ -27,8 +27,13 @@ export const TryStep: React.FC<{ onNext: () => void }> = ({ onNext }) => {
     // after the suspension below.
     Promise.all([commands.initializeEnigo(), commands.initializeShortcuts()])
       .catch((e) => console.warn("Failed to initialize input:", e))
-      .then(() => beginTestDictation())
-      .then(() => !cancelled && setState("ready"))
+      .then(async () => {
+        // Left during the setup: the cleanup below already ran, and nothing
+        // would restore the paste method after a begin queued now.
+        if (cancelled) return;
+        await beginTestDictation();
+        if (!cancelled) setState("ready");
+      })
       .catch((e) => {
         console.error("Failed to prepare the test dictation:", e);
         if (cancelled) return;
