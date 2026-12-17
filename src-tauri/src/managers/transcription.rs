@@ -567,15 +567,20 @@ impl TranscriptionManager {
             match transcribe_result {
                 Ok(inner_result) => {
                     // Success or normal error — put the engine back, unless it is Nano
-                    // and the trial was turned off during the run: then it is dropped
-                    // and a fallback loaded meanwhile stays.
+                    // and Nano is no longer the selected model with its trial on (the
+                    // trial was turned off, maybe on again, during the run): then it is
+                    // dropped and whatever was loaded meanwhile stays.
                     let is_nano = matches!(engine, LoadedEngine::CohereNano(_));
                     let mut engine_guard = self.lock_engine();
-                    let allowed = !is_nano
-                        || nano_trial::engine_allowed(true, &get_settings(&self.app_handle));
+                    let allowed = nano_trial::engine_returns_after_run(
+                        is_nano,
+                        &get_settings(&self.app_handle),
+                    );
                     if !nano_trial::commit_engine(&mut *engine_guard, engine, allowed) {
                         drop(engine_guard);
-                        info!("Cohere Nano trial is off: Nano is not kept after this run");
+                        info!(
+                            "Cohere Nano is no longer the selected model or its trial is off: Nano is not kept after this run"
+                        );
                         let mut current_model = self
                             .current_model_id
                             .lock()

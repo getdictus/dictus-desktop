@@ -23,8 +23,10 @@ pub trait SettingsStore {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrialChange {
     pub enabled: bool,
-    /// Nano was the selected model when the trial was turned off.
-    pub nano_was_selected: bool,
+    /// The trial was turned off and the app must go back to the previous model:
+    /// Nano was selected, or nothing is selected while a previous model is recorded
+    /// (an earlier restore that failed). A non-empty selection is never changed.
+    pub restore_previous: bool,
     /// The model used before Nano, to go back to.
     pub previous: Option<String>,
 }
@@ -45,11 +47,13 @@ pub fn change_trial<S: SettingsStore>(
 ) -> Result<(LoadingGuard, TrialChange), TrialBusy> {
     let guard = slot.take_within(wait).ok_or(TrialBusy)?;
     let mut settings = store.load();
-    let nano_was_selected = if enabled {
+    let restore_previous = if enabled {
         settings.cohere_nano_trial = true;
         false
     } else {
-        turn_trial_off(&mut settings)
+        let nano_was_selected = turn_trial_off(&mut settings);
+        nano_was_selected
+            || (settings.selected_model.is_empty() && settings.model_before_cohere_nano.is_some())
     };
     let previous = settings.model_before_cohere_nano.clone();
     store.save(settings);
@@ -57,7 +61,7 @@ pub fn change_trial<S: SettingsStore>(
         guard,
         TrialChange {
             enabled,
-            nano_was_selected,
+            restore_previous,
             previous,
         },
     ))
@@ -80,6 +84,16 @@ pub fn evict_after_trial_change<E>(
 /// depends on the trial switch; every other engine is always allowed.
 pub fn engine_allowed(is_cohere_nano: bool, settings: &AppSettings) -> bool {
     !is_cohere_nano || settings.cohere_nano_trial
+}
+
+/// Whether the engine of a finished transcription goes back into memory. Only a
+/// Cohere Nano engine is checked: it returns only while the trial is on and Nano
+/// is still the selected model, so a late Nano run cannot replace the model the
+/// app went back to (trial turned off, then on again, during the run). Every other
+/// engine always returns, as on main.
+pub fn engine_returns_after_run(is_cohere_nano: bool, settings: &AppSettings) -> bool {
+    !is_cohere_nano
+        || (settings.cohere_nano_trial && settings.selected_model == COHERE_NANO_MODEL_ID)
 }
 
 /// Put an engine in the shared slot at the end of a load or a transcription.
@@ -236,7 +250,7 @@ mod tests {
         switch.join().unwrap();
 
         assert!(
-            change.nano_was_selected,
+            change.restore_previous,
             "the switch-off saw the Nano selection and goes back to the previous model"
         );
         assert_eq!(change.previous.as_deref(), Some("parakeet-tdt-0.6b-v3"));
@@ -268,7 +282,7 @@ mod tests {
         // replaced the engine yet, or unload set to Immediately): Nano is resident.
         let change = TrialChange {
             enabled: false,
-            nano_was_selected: false,
+            restore_previous: false,
             previous: None,
         };
         let mut engine = Some("nano");
@@ -279,10 +293,10 @@ mod tests {
         assert_eq!(engine, None);
 
         // Any other resident engine stays, whatever was selected.
-        for nano_was_selected in [false, true] {
+        for restore_previous in [false, true] {
             let change = TrialChange {
                 enabled: false,
-                nano_was_selected,
+                restore_previous,
                 previous: None,
             };
             let mut engine = Some("parakeet");
@@ -296,7 +310,7 @@ mod tests {
         // Turning the trial on evicts nothing.
         let change = TrialChange {
             enabled: true,
-            nano_was_selected: false,
+            restore_previous: false,
             previous: None,
         };
         let mut engine = Some("nano");
@@ -304,5 +318,80 @@ mod tests {
             evict_after_trial_change(&change, &mut engine, |e| *e == "nano"),
             None
         );
+    }
+
+    #[test]
+    fn turning_the_trial_off_retries_a_failed_restore() {
+        let store = |selected: &str, previous: Option<&str>| {
+            let mut s = get_default_settings();
+            s.cohere_nano_trial = true;
+            s.selected_model = selected.to_string();
+            s.model_before_cohere_nano = previous.map(str::to_string);
+            Store(std::sync::Mutex::new(s))
+        };
+        let off = |store: &Store| {
+            change_trial(&LoadingSlot::new(), store, false, Duration::ZERO)
+                .unwrap()
+                .1
+        };
+
+        // An earlier restore failed: nothing selected, the previous model recorded.
+        let change = off(&store("", Some("parakeet-tdt-0.6b-v3")));
+        assert!(
+            change.restore_previous,
+            "retry the way back to the previous model"
+        );
+        assert_eq!(change.previous.as_deref(), Some("parakeet-tdt-0.6b-v3"));
+
+        // Nano selected: back to the previous model, recorded or not.
+        assert!(off(&store(COHERE_NANO_MODEL_ID, None)).restore_previous);
+
+        // A non-empty selection is never changed.
+        let other = store("parakeet-tdt-0.6b-v3", Some("whisper-small"));
+        assert!(!off(&other).restore_previous);
+        assert_eq!(other.load().selected_model, "parakeet-tdt-0.6b-v3");
+
+        // Nothing selected and nothing recorded: nothing to go back to.
+        assert!(!off(&store("", None)).restore_previous);
+
+        // Turning the trial on never restores anything.
+        let on = change_trial(
+            &LoadingSlot::new(),
+            &store("", Some("parakeet-tdt-0.6b-v3")),
+            true,
+            Duration::ZERO,
+        )
+        .unwrap()
+        .1;
+        assert!(!on.restore_previous);
+    }
+
+    #[test]
+    fn a_finished_nano_run_returns_only_while_nano_is_selected_with_the_trial_on() {
+        let settings = |trial: bool, selected: &str| {
+            let mut s = get_default_settings();
+            s.cohere_nano_trial = trial;
+            s.selected_model = selected.to_string();
+            s
+        };
+        assert!(engine_returns_after_run(
+            true,
+            &settings(true, COHERE_NANO_MODEL_ID)
+        ));
+        // Trial turned off then on again during the run: the app went back to Parakeet.
+        assert!(!engine_returns_after_run(
+            true,
+            &settings(true, "parakeet-tdt-0.6b-v3")
+        ));
+        assert!(!engine_returns_after_run(
+            true,
+            &settings(false, COHERE_NANO_MODEL_ID)
+        ));
+        // Every other engine returns, as on main, whatever the trial and selection.
+        for trial in [false, true] {
+            for selected in ["", COHERE_NANO_MODEL_ID, "parakeet-tdt-0.6b-v3"] {
+                assert!(engine_returns_after_run(false, &settings(trial, selected)));
+            }
+        }
     }
 }

@@ -198,10 +198,12 @@ impl SettingsStore for AppStore<'_> {
 /// model loading slot (waiting up to 30 s), so no model switch or load runs
 /// between reading and writing the setting; if the slot stays busy it changes
 /// nothing and fails with `trial_busy: …`. Turning the trial off unloads a
-/// resident Nano whatever model is selected and, if Nano was selected, goes back
-/// to the model selected before it, still holding the slot. That model stays
-/// recorded until the replacement is selected; if none can be, the command fails
-/// with `trial_no_model: …` rather than reporting success with no model selected.
+/// resident Nano whatever model is selected. If Nano was selected, or nothing is
+/// selected while a previous model is recorded, it goes back to the model
+/// selected before Nano, still holding the slot; a non-empty selection is never
+/// changed. That model stays recorded until the replacement is selected; if none
+/// can be, the command fails with `trial_no_model: …` rather than reporting
+/// success with no model selected.
 #[tauri::command]
 #[specta::specta]
 pub async fn change_cohere_nano_trial_setting(
@@ -232,7 +234,7 @@ pub async fn change_cohere_nano_trial_setting(
         transcription_manager.evict_cohere_nano_after(&change);
     }
 
-    let restored = if change.nano_was_selected {
+    let restored = if change.restore_previous {
         let fallback = fallback_model(
             &model_manager.get_available_models(),
             change.previous.as_deref(),
@@ -258,7 +260,7 @@ pub async fn change_cohere_nano_trial_setting(
 
     let result = match restored {
         Ok(()) => {
-            if change.nano_was_selected {
+            if change.restore_previous {
                 let mut settings = get_settings(&app_handle);
                 settings.model_before_cohere_nano = None;
                 write_settings(&app_handle, settings);

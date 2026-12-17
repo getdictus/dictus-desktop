@@ -662,10 +662,12 @@ async getAvailableModels() : Promise<Result<ModelInfo[], string>> {
  * model loading slot (waiting up to 30 s), so no model switch or load runs
  * between reading and writing the setting; if the slot stays busy it changes
  * nothing and fails with `trial_busy: …`. Turning the trial off unloads a
- * resident Nano whatever model is selected and, if Nano was selected, goes back
- * to the model selected before it, still holding the slot. That model stays
- * recorded until the replacement is selected; if none can be, the command fails
- * with `trial_no_model: …` rather than reporting success with no model selected.
+ * resident Nano whatever model is selected. If Nano was selected, or nothing is
+ * selected while a previous model is recorded, it goes back to the model
+ * selected before Nano, still holding the slot; a non-empty selection is never
+ * changed. That model stays recorded until the replacement is selected; if none
+ * can be, the command fails with `trial_no_model: …` rather than reporting
+ * success with no model selected.
  */
 async changeCohereNanoTrialSetting(enabled: boolean) : Promise<Result<null, string>> {
     try {
