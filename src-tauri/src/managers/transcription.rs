@@ -1,7 +1,8 @@
 use crate::audio_toolkit::constants::WHISPER_SAMPLE_RATE;
 use crate::audio_toolkit::{apply_custom_words, filter_transcription_output, long_audio};
 use crate::managers::audio::AudioRecordingManager;
-use crate::managers::model::{EngineType, ModelManager};
+use crate::managers::model::{EngineType, ModelManager, COHERE_NANO_MODEL_ID};
+use crate::managers::nano_trial;
 use crate::settings::{
     get_settings, AppSettings, ModelUnloadTimeout, OrtAcceleratorSetting, WhisperAcceleratorSetting,
 };
@@ -192,6 +193,16 @@ impl TranscriptionManager {
             is_loading: self.is_loading.clone(),
             loading_condvar: self.loading_condvar.clone(),
         })
+    }
+
+    /// Wait until no model load is in progress, up to `timeout`. Returns false on timeout.
+    pub fn wait_while_loading(&self, timeout: Duration) -> bool {
+        let is_loading = self.is_loading.lock().unwrap();
+        let (_guard, result) = self
+            .loading_condvar
+            .wait_timeout_while(is_loading, timeout, |loading| *loading)
+            .unwrap();
+        !result.timed_out()
     }
 
     pub fn unload_model(&self) -> Result<()> {
@@ -394,10 +405,20 @@ impl TranscriptionManager {
             }
         };
 
-        // Update the current engine and model ID
+        // Update the current engine and model ID. A Nano load that outlived the trial
+        // (switched off meanwhile) drops its engine instead; the check runs under the
+        // engine lock, which the switch-off takes after writing the setting.
         {
+            let is_nano = matches!(loaded_engine, LoadedEngine::CohereNano(_));
             let mut engine = self.lock_engine();
-            *engine = Some(loaded_engine);
+            let allowed =
+                !is_nano || nano_trial::engine_allowed(true, &get_settings(&self.app_handle));
+            if !nano_trial::commit_engine(&mut *engine, loaded_engine, allowed) {
+                drop(engine);
+                let error_msg = "The Cohere Nano trial was turned off while Nano was loading";
+                emit_loading_failed(error_msg);
+                return Err(anyhow::anyhow!(error_msg));
+            }
         }
         {
             let mut current_model = self.current_model_id.lock().unwrap();
@@ -544,9 +565,24 @@ impl TranscriptionManager {
 
             match transcribe_result {
                 Ok(inner_result) => {
-                    // Success or normal error — put the engine back
+                    // Success or normal error — put the engine back, unless it is Nano
+                    // and the trial was turned off during the run: then it is dropped
+                    // and a fallback loaded meanwhile stays.
+                    let is_nano = matches!(engine, LoadedEngine::CohereNano(_));
                     let mut engine_guard = self.lock_engine();
-                    *engine_guard = Some(engine);
+                    let allowed = !is_nano
+                        || nano_trial::engine_allowed(true, &get_settings(&self.app_handle));
+                    if !nano_trial::commit_engine(&mut *engine_guard, engine, allowed) {
+                        drop(engine_guard);
+                        info!("Cohere Nano trial is off: Nano is not kept after this run");
+                        let mut current_model = self
+                            .current_model_id
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner());
+                        if current_model.as_deref() == Some(COHERE_NANO_MODEL_ID) {
+                            *current_model = None;
+                        }
+                    }
                     inner_result?
                 }
                 Err(panic_payload) => {
@@ -829,11 +865,12 @@ fn transcribe_once(
             let transcript = session
                 .run(audio, &options)
                 .map_err(|e| anyhow::anyhow!("Cohere Nano transcription failed: {}", e))?;
-            if session.was_truncated() {
+            let truncated = session.was_truncated();
+            if truncated {
                 warn!("Cohere Nano truncated its output (decode budget reached)");
             }
             Ok(transcribe_rs::TranscriptionResult {
-                text: transcript.text,
+                text: nano_trial::nano_output(transcript.text, truncated)?,
                 segments: None,
             })
         }

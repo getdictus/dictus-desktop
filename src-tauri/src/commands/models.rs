@@ -1,7 +1,9 @@
 use crate::managers::model::{fallback_model, ModelInfo, ModelManager, COHERE_NANO_MODEL_ID};
+use crate::managers::nano_trial;
 use crate::managers::transcription::{ModelStateEvent, TranscriptionManager};
 use crate::settings::{get_settings, write_settings, ModelUnloadTimeout};
 use std::sync::Arc;
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 #[tauri::command]
@@ -169,7 +171,9 @@ pub async fn set_active_model(
 }
 
 /// The Debug switch for the Cohere Nano trial. Turning it off while Nano is the
-/// active model unloads Nano and goes back to the model selected before it.
+/// active model unloads Nano and goes back to the model selected before it. That
+/// model stays recorded until the replacement is loaded; if none can be loaded,
+/// the command fails rather than reporting success with no model selected.
 #[tauri::command]
 #[specta::specta]
 pub async fn change_cohere_nano_trial_setting(
@@ -179,14 +183,13 @@ pub async fn change_cohere_nano_trial_setting(
     let model_manager = app_handle.state::<Arc<ModelManager>>();
 
     let mut settings = get_settings(&app_handle);
-    settings.cohere_nano_trial = enabled;
-    let nano_was_active = settings.selected_model == COHERE_NANO_MODEL_ID;
-    let previous = settings.model_before_cohere_nano.take();
-    if nano_was_active && !enabled {
-        settings.selected_model = String::new();
+    let nano_was_active = if enabled {
+        settings.cohere_nano_trial = true;
+        false
     } else {
-        settings.model_before_cohere_nano = previous.clone();
-    }
+        nano_trial::turn_trial_off(&mut settings)
+    };
+    let previous = settings.model_before_cohere_nano.clone();
     write_settings(&app_handle, settings);
 
     // Checked after the setting is written: a Nano download that registers later sees Nano
@@ -194,19 +197,28 @@ pub async fn change_cohere_nano_trial_setting(
     if !enabled && model_manager.has_active_download(COHERE_NANO_MODEL_ID) {
         let _ = model_manager.cancel_download(COHERE_NANO_MODEL_ID);
     }
-    if nano_was_active && !enabled {
+
+    let restored = if nano_was_active {
         let transcription_manager = app_handle.state::<Arc<TranscriptionManager>>();
         if let Err(e) = transcription_manager.unload_model() {
             log::warn!("Failed to unload Cohere Nano: {}", e);
         }
+        // A Nano load still in flight drops its engine (the trial is off); wait for it
+        // to free the loading slot before loading the replacement.
+        if !transcription_manager.wait_while_loading(Duration::from_secs(30)) {
+            log::warn!(
+                "A model load was still running 30 s after the Cohere Nano trial was turned off"
+            );
+        }
         let fallback = fallback_model(&model_manager.get_available_models(), previous.as_deref());
         log::info!("Cohere Nano trial off, back to model {:?}", fallback);
-        if let Some(model_id) = fallback {
-            if let Err(e) = switch_active_model(&app_handle, &model_id) {
-                log::warn!("Failed to switch back to {}: {}", model_id, e);
-            }
+        match fallback {
+            Some(model_id) => switch_active_model(&app_handle, &model_id),
+            None => Err("no downloaded model to go back to".to_string()),
         }
-    }
+    } else {
+        Ok(())
+    };
 
     let _ = app_handle.emit(
         "model-state-changed",
@@ -217,7 +229,27 @@ pub async fn change_cohere_nano_trial_setting(
             error: None,
         },
     );
-    Ok(())
+
+    match restored {
+        Ok(()) => {
+            if nano_was_active {
+                let mut settings = get_settings(&app_handle);
+                settings.model_before_cohere_nano = None;
+                write_settings(&app_handle, settings);
+            }
+            Ok(())
+        }
+        Err(e) => {
+            log::warn!(
+                "Cohere Nano trial off, but no model could be selected: {}",
+                e
+            );
+            Err(format!(
+                "The Cohere Nano trial is off, but no model could be selected: {}",
+                e
+            ))
+        }
+    }
 }
 
 #[tauri::command]

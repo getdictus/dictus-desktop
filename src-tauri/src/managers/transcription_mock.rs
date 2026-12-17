@@ -41,6 +41,10 @@ impl TranscriptionManager {
         Some(LoadingGuard)
     }
 
+    pub fn wait_while_loading(&self, _timeout: std::time::Duration) -> bool {
+        true
+    }
+
     pub fn unload_model(&self) -> Result<()> {
         Ok(())
     }

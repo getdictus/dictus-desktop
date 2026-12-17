@@ -659,7 +659,9 @@ async getAvailableModels() : Promise<Result<ModelInfo[], string>> {
 },
 /**
  * The Debug switch for the Cohere Nano trial. Turning it off while Nano is the
- * active model unloads Nano and goes back to the model selected before it.
+ * active model unloads Nano and goes back to the model selected before it. That
+ * model stays recorded until the replacement is loaded; if none can be loaded,
+ * the command fails rather than reporting success with no model selected.
  */
 async changeCohereNanoTrialSetting(enabled: boolean) : Promise<Result<null, string>> {
     try {

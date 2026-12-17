@@ -1275,6 +1275,15 @@ impl ModelManager {
         .await
         .map_err(|e| anyhow::anyhow!("SHA256 task panicked: {}", e))?;
         verify_result?;
+
+        // A cancel that arrives during verification (the Nano trial switched off, or the
+        // user) must win over installing the file. The partial file is complete at this
+        // point and a resume would ask for an empty range, so it goes too.
+        if cancel_flag.load(Ordering::Relaxed) {
+            let _ = fs::remove_file(&partial_path);
+            info!("Download cancelled for {} during verification", model_id);
+            return Ok(());
+        }
         let _ = self
             .app_handle
             .emit("model-verification-completed", model_id);
