@@ -13,6 +13,7 @@ mod input;
 mod llm_client;
 pub mod logging;
 mod managers;
+pub mod meeting;
 mod overlay;
 pub mod portable;
 #[cfg(target_os = "linux")]
@@ -20,6 +21,7 @@ mod primary_selection;
 mod settings;
 mod shortcut;
 mod signal_handle;
+mod spoken_punctuation;
 mod transcription_coordinator;
 mod tray;
 mod tray_i18n;
@@ -42,7 +44,6 @@ use signal_hook::consts::{SIGUSR1, SIGUSR2};
 use signal_hook::iterator::Signals;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
-use tauri::image::Image;
 pub use transcription_coordinator::{TranscriptionActivity, TranscriptionCoordinator};
 
 use tauri::tray::TrayIconBuilder;
@@ -335,16 +336,20 @@ fn initialize_core_logic(app_handle: &AppHandle) {
     // Choose the appropriate initial icon based on theme
     let initial_icon_path = tray::get_icon_path(initial_theme, tray::TrayIconState::Idle);
 
-    let tray = TrayIconBuilder::new()
-        .icon(
-            Image::from_path(
-                app_handle
-                    .path()
-                    .resolve(initial_icon_path, tauri::path::BaseDirectory::Resource)
-                    .unwrap(),
-            )
-            .unwrap(),
-        )
+    // A missing tray icon file must not panic (#111): fall back to the app
+    // icon embedded in the binary, or no icon at all.
+    let tray_icon = tray::load_tray_icon(app_handle, initial_icon_path).or_else(|| {
+        log::warn!("Using the embedded app icon for the tray instead");
+        app_handle
+            .default_window_icon()
+            .map(|icon| icon.clone().to_owned())
+    });
+    let mut tray_builder = TrayIconBuilder::new();
+    if let Some(icon) = tray_icon {
+        tray_builder = tray_builder.icon(icon);
+    }
+
+    let tray = tray_builder
         .tooltip(tray::tray_tooltip(app_handle))
         .show_menu_on_left_click(true)
         .icon_as_template(true)
@@ -609,6 +614,9 @@ pub fn run(cli_args: CliArgs) {
             commands::file_transcription::transcribe_audio_file,
             commands::file_transcription::cancel_file_transcription,
             helpers::clamshell::is_laptop,
+            meeting::commands::start_meeting_recording,
+            meeting::commands::stop_meeting_recording,
+            meeting::commands::meeting_recording_status,
         ])
         .events(collect_events![
             managers::history::HistoryUpdatePayload,
@@ -698,6 +706,7 @@ pub fn run(cli_args: CliArgs) {
             Some(vec![]),
         ))
         .manage(cli_args.clone())
+        .manage(meeting::MeetingRecorder::default())
         .setup(move |app| {
             specta_builder.mount_events(app);
 
@@ -819,6 +828,12 @@ pub fn run(cli_args: CliArgs) {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = &event {
                 show_main_window(app);
+            }
+            // Every quit path ends here: finalize a meeting recording's open files.
+            if let tauri::RunEvent::Exit = &event {
+                if let Some(recorder) = app.try_state::<meeting::MeetingRecorder>() {
+                    recorder.stop();
+                }
             }
             let _ = (app, event); // suppress unused warnings on non-macOS
         });
