@@ -72,3 +72,11 @@ test("focus stays inside the preview after it moves to the next step", async ({
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Open" })).toBeFocused();
 });
+
+test("the onboarding flag switch is named by its label", async ({ page }) => {
+  await page.getByRole("button", { name: "Close preview" }).click();
+  const flag = page.getByRole("checkbox", { name: "New onboarding (5 steps)" });
+  await expect(flag).toBeChecked();
+  await flag.uncheck();
+  await expect(page.getByRole("button", { name: "Open" })).toHaveCount(0);
+});
