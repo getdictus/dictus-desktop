@@ -30,9 +30,21 @@ for (const locale of locales) {
     await page.waitForFunction(() => typeof window.__emit === "function");
 
     for (const [state, text] of Object.entries(titles(locale))) {
-      await page.evaluate((s) => window.__emit("show-overlay", s), state);
-      const message = page.locator(".overlay-error-text");
-      await expect(message, state).toHaveText(text);
+      // The overlay registers its listeners after its first render: send the
+      // event again until it is heard.
+      await expect
+        .poll(
+          async () => {
+            await page.evaluate((s) => window.__emit("show-overlay", s), state);
+            return page.evaluate(
+              () =>
+                document.querySelector(".overlay-error-text")?.textContent ??
+                null,
+            );
+          },
+          { message: state },
+        )
+        .toBe(text);
 
       const fits = await page.evaluate(() => {
         const pill = document.querySelector(".recording-overlay")!;
