@@ -2,20 +2,22 @@
 # Tier 1: build the debug .deb (build.sh: the shared build lock for each compile only), then take the run
 # lock, extract the .deb, start it on a private Xvfb with a private D-Bus and an empty HOME/XDG tree.
 # The app phase never holds the shared build lock. Any failure runs cleanup.sh before exiting.
-#   launch.sh [--no-build] [--release] [--deb <file.deb>] [--model <id>] [--mic] [--wm <wm>] [--env K=V] [label]
+#   launch.sh [--no-build] [--release] [--deb <file.deb>] [--model <id>] [--mic] [--wm <wm>] [--env K=V] [--strace <calls>] [label]
 #   --release     build (or with --no-build, reuse) the release .deb instead of the debug one
 #   --model <id>  put that catalogue model (from model-cache.sh) in the isolated data dir before the app starts
 #   --mic         private PipeWire with a virtual source in the scratch dir (mic.py), started before the app
 #   --wm <wm>     a real desktop on the Xvfb before the app: openbox (X11, server-side title bar) or
 #                 gnome-wayland (GNOME Shell nested as a Wayland compositor; the app runs as a Wayland client)
 #   --env K=V     add K=V to the app's environment (repeatable), e.g. GTK_CSD=1, DICTUS_DEV_NO_FOCUS=0
+#   --strace <calls>  start the app under `strace -f -e trace=<calls>`, output in <run>/strace.txt; the ledger's
+#                 APP is then strace, the app its child (ptrace_scope=1 forbids attaching to a running app)
 #   DICTUS_APP_LANG=fr_FR.UTF-8 starts the app in another locale (default en_US.UTF-8)
 #   DICTUS_XVFB_SIZE=3840x2400 sets the Xvfb screen (default 1280x900); DICTUS_GDK_SCALE=2 renders the app at 2x
 # Last line on success: READY run=<dir> display=:<n> pid=<pid> window=<id> geometry=<WxH+X+Y>
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
 
-build=1 deb="" label="launch" model="" mic=0 profile=debug wm="" extra_env=()
+build=1 deb="" label="launch" model="" mic=0 profile=debug wm="" extra_env=() strace_calls=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-build) build=0 ;;
@@ -25,6 +27,7 @@ while [ $# -gt 0 ]; do
     --mic) mic=1 ;;
     --wm) wm="$2"; shift ;;
     --env) extra_env+=("$2"); shift ;;
+    --strace) strace_calls="$2"; shift ;;
     *) label="$1" ;;
   esac
   shift
@@ -178,7 +181,9 @@ case "$wm" in
 esac
 [ -n "$wm" ] && report "$run" "WM $wm $(ledger_get "$run" WM)"
 launched="$(date +%s)"
-setsid "${app_env[@]}" "$bin" < /dev/null > "$run/app.log" 2>&1 &
+wrap=()
+[ -n "$strace_calls" ] && wrap=(strace -f -qq --seccomp-bpf -tt -e "trace=$strace_calls" -o "$run/strace.txt")
+setsid "${app_env[@]}" "${wrap[@]}" "$bin" < /dev/null > "$run/app.log" 2>&1 &
 app=$!
 ledger_set "$run" APP "$(pid_ref "$app")"
 report "$run" "LAUNCHED pid=$app display=:$n deb_sha=$(ledger_get "$run" DEB_SHA)"
