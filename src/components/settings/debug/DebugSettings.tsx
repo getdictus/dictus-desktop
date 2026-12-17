@@ -6,6 +6,7 @@ import { LogTranscriptsToggle } from "./LogTranscriptsToggle";
 import { PasteDelay } from "./PasteDelay";
 import { RecordingBuffer } from "./RecordingBuffer";
 import { SimulateUpdaterRestart } from "./SimulateUpdaterRestart";
+import { OnboardingV2Settings } from "./OnboardingV2Settings";
 import { MeetingRecordingSettings } from "./MeetingRecordingSettings";
 import { SettingsGroup } from "../../ui/SettingsGroup";
 import { AlwaysOnMicrophone } from "../AlwaysOnMicrophone";
@@ -34,6 +35,7 @@ export const DebugSettings: React.FC = () => {
         <RecordingBuffer descriptionMode="tooltip" grouped={true} />
         <AlwaysOnMicrophone descriptionMode="tooltip" grouped={true} />
         <ClamshellMicrophoneSelector descriptionMode="tooltip" grouped={true} />
+        <OnboardingV2Settings />
         <MeetingRecordingSettings />
         {/* SHUT-03: invokes commands.simulateUpdaterRestart() — see SimulateUpdaterRestart.tsx */}
         {debugMode && (

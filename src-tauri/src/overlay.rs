@@ -383,6 +383,12 @@ pub enum OverlayError {
     PostProcessUnavailable,
     /// The engine returned an error; the recording is kept in History.
     TranscriptionFailed,
+    /// The microphone stopped delivering audio (#27); nothing was recorded.
+    MicrophoneStalled,
+    /// The microphone delivered only silence for a held dictation (#8).
+    NoAudioCaptured,
+    /// The microphone delivered sound but no speech for a held dictation (#8).
+    NoSpeechDetected,
 }
 
 impl OverlayError {
@@ -390,6 +396,9 @@ impl OverlayError {
         match self {
             OverlayError::PostProcessUnavailable => "post-process-unavailable",
             OverlayError::TranscriptionFailed => "transcription-failed",
+            OverlayError::MicrophoneStalled => "microphone-stalled",
+            OverlayError::NoAudioCaptured => "no-audio-captured",
+            OverlayError::NoSpeechDetected => "no-speech-detected",
         }
     }
 }
@@ -399,13 +408,18 @@ const ERROR_OVERLAY_MS: u64 = 2500;
 
 /// Shows the overlay's error pill for a few seconds, then hides it. Visible even
 /// when Dictus isn't the focused app, so the user gets feedback during
-/// background dictation.
+/// background dictation. A dictation started before the pill expires keeps
+/// its own overlay: the expiry then does nothing.
 pub fn flash_error_overlay(app_handle: &AppHandle, error: OverlayError) {
     show_overlay_state(app_handle, error.state());
+    let shown_generation = OVERLAY_GENERATION.load(std::sync::atomic::Ordering::SeqCst);
     let app_handle = app_handle.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(ERROR_OVERLAY_MS));
-        hide_recording_overlay(&app_handle);
+        let current_generation = OVERLAY_GENERATION.load(std::sync::atomic::Ordering::SeqCst);
+        if delayed_hide_is_current(shown_generation, current_generation) {
+            hide_recording_overlay(&app_handle);
+        }
     });
 }
 
@@ -492,6 +506,9 @@ mod tests {
         for error in [
             OverlayError::PostProcessUnavailable,
             OverlayError::TranscriptionFailed,
+            OverlayError::MicrophoneStalled,
+            OverlayError::NoAudioCaptured,
+            OverlayError::NoSpeechDetected,
         ] {
             let entry = format!("\"{}\": \"", error.state());
             let key = overlay

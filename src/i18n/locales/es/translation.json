@@ -284,7 +284,7 @@
       },
       "audioFeedback": {
         "label": "Retroalimentación de Audio",
-        "description": "Reproducir sonido cuando la grabación inicia y se detiene"
+        "description": "Reproducir un sonido al empezar a grabar y al insertar tu texto"
       },
       "outputDevice": {
         "title": "Dispositivo de Salida",
@@ -295,6 +295,19 @@
       "volume": {
         "title": "Volumen",
         "description": "Ajusta el volumen de los sonidos de retroalimentación de audio"
+      },
+      "pack": {
+        "title": "Paquete de sonidos",
+        "description": "Elige los sonidos que se reproducen al empezar a grabar y al insertar tu texto",
+        "preview": "Escuchar {{pack}}",
+        "packs": {
+          "bois": "Madera",
+          "synthe": "Sintetizador",
+          "minimal": "Minimalista",
+          "marimba": "Marimba",
+          "pop": "Pop",
+          "custom": "Personalizado"
+        }
       }
     },
     "advanced": {
@@ -790,6 +803,10 @@
     },
     "noInputDeviceTitle": "No se encontró micrófono",
     "noInputDevice": "No se detectó ningún dispositivo de entrada de audio. Conecta un micrófono o auriculares e inténtalo de nuevo.",
+    "noAudioCapturedTitle": "No se captó audio",
+    "noAudioCaptured": "El micrófono solo envió silencio. Comprueba que no esté silenciado, incluida una tecla de silencio del micrófono en el teclado, y que esté seleccionado el micrófono correcto.",
+    "noSpeechDetectedTitle": "No se detectó voz",
+    "noSpeechDetected": "El micrófono captó sonido, pero no voz. Comprueba que el micrófono correcto esté seleccionado en Ajustes.",
     "recordingFailed": "Error al iniciar la grabación: {{error}}",
     "modelLoadFailed": "Error al cargar el modelo: {{model}}",
     "modelLoadFailedUnknown": "modelo desconocido",
@@ -797,6 +814,8 @@
     "pasteFailed": "No se pudo pegar el texto en la aplicación activa.",
     "transcriptionFailedTitle": "Error en la transcripción",
     "transcriptionFailed": "Tu grabación se ha guardado en el historial. Vuelve a transcribirla desde allí o elige otro modelo.",
+    "microphoneStalledTitle": "El micrófono dejó de responder",
+    "microphoneStalled": "No llegó audio del micrófono, así que no se grabó nada. Puede pasar con auriculares Bluetooth. Ya puedes volver a grabar o elegir otro micrófono.",
     "boundary": {
       "title": "Algo salió mal.",
       "reload": "Recargar"
@@ -812,7 +831,8 @@
     "transcribing": "Transcribiendo...",
     "processing": "Procesando...",
     "postProcessUnavailable": "Configura un modelo para el posprocesamiento",
-    "transcriptionFailed": "Error en la transcripción"
+    "transcriptionFailed": "Error en la transcripción",
+    "microphoneStalled": "El micrófono dejó de responder"
   },
   "smartModes": {
     "sections": {
