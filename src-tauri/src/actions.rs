@@ -1,7 +1,9 @@
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use crate::apple_intelligence;
 use crate::audio_feedback::{self, play_feedback_sound, SoundType};
-use crate::audio_toolkit::{is_microphone_access_denied, is_no_input_device_error};
+use crate::audio_toolkit::{
+    is_microphone_access_denied, is_no_input_device_error, CapturedAudio, EmptyCapture,
+};
 use crate::managers::audio::AudioRecordingManager;
 use crate::managers::history::HistoryManager;
 use crate::managers::transcription::TranscriptionManager;
@@ -810,6 +812,17 @@ impl ShortcutAction for TranscribeAction {
     }
 }
 
+/// What a recording that kept no samples tells the user: the `recording-error`
+/// type for the main window, and the overlay pill, which stays visible when the
+/// main window is closed. `None` for an accidental tap.
+fn empty_recording_notice(cause: EmptyCapture) -> Option<(&'static str, OverlayError)> {
+    match cause {
+        EmptyCapture::Silence => Some(("no_audio_captured", OverlayError::NoAudioCaptured)),
+        EmptyCapture::NoSpeech => Some(("no_speech_detected", OverlayError::NoSpeechDetected)),
+        EmptyCapture::NoBuffers | EmptyCapture::TooShort => None,
+    }
+}
+
 /// Shared async transcription pipeline spawned by both `TranscribeAction::stop`
 /// and `SmartModeAction::stop`.
 ///
@@ -878,16 +891,35 @@ fn spawn_transcription_task(
             return;
         }
 
-        if let Some(Ok(samples)) = stopped {
+        if let Some(Ok(CapturedAudio { samples, stats })) = stopped {
             debug!(
-                "Recording stopped and samples retrieved in {:?}, sample count: {}",
+                "Recording stopped and samples retrieved in {:?}, sample count: {}, {}",
                 stop_recording_time.elapsed(),
-                samples.len()
+                samples.len(),
+                stats
             );
 
             if samples.is_empty() {
-                debug!("Recording produced no audio samples; skipping persistence");
-                utils::hide_recording_overlay(&ah);
+                let cause = stats.empty_cause();
+                match empty_recording_notice(cause) {
+                    Some((error_type, overlay_error)) => {
+                        warn!("Recording produced no audio samples ({cause:?}: {stats}); skipping persistence");
+                        let _ = ah.emit(
+                            "recording-error",
+                            RecordingErrorEvent {
+                                error_type: error_type.to_string(),
+                                detail: None,
+                            },
+                        );
+                        flash_error_overlay(&ah, overlay_error);
+                    }
+                    None => {
+                        debug!(
+                            "Recording produced no audio samples ({cause:?}); skipping persistence"
+                        );
+                        utils::hide_recording_overlay(&ah);
+                    }
+                }
                 change_tray_icon(&ah, TrayIconState::Idle);
             } else {
                 // Save WAV concurrently with transcription
@@ -1312,5 +1344,27 @@ mod actions_tests {
             prompt.contains("${output}"),
             "Prompt must contain the ${{output}} placeholder for the legacy path"
         );
+    }
+
+    #[test]
+    fn silent_recording_tells_the_user_no_audio_was_captured() {
+        assert_eq!(
+            empty_recording_notice(EmptyCapture::Silence),
+            Some(("no_audio_captured", OverlayError::NoAudioCaptured))
+        );
+    }
+
+    #[test]
+    fn recording_without_speech_says_so() {
+        assert_eq!(
+            empty_recording_notice(EmptyCapture::NoSpeech),
+            Some(("no_speech_detected", OverlayError::NoSpeechDetected))
+        );
+    }
+
+    #[test]
+    fn accidental_taps_stay_silent() {
+        assert_eq!(empty_recording_notice(EmptyCapture::NoBuffers), None);
+        assert_eq!(empty_recording_notice(EmptyCapture::TooShort), None);
     }
 }
