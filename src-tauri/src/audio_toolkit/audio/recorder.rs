@@ -29,7 +29,8 @@ enum Cmd {
 /// or disconnected input delivers.
 const SILENCE_PEAK: f32 = 1.0e-4;
 
-/// Recordings shorter than this that held no speech are treated as accidental taps.
+/// Recordings shorter than this that held no speech are treated as accidental
+/// taps, silent or not.
 const MIN_NO_SPEECH_MS: u64 = 1000;
 
 /// What the input stream delivered between Start and Stop, before and after the VAD.
@@ -53,7 +54,7 @@ pub enum EmptyCapture {
     Silence,
     /// The device delivered sound, but the VAD found no speech in it.
     NoSpeech,
-    /// Under [`MIN_NO_SPEECH_MS`] with no speech: an accidental tap.
+    /// Under [`MIN_NO_SPEECH_MS`] with no speech, sound or silence: an accidental tap.
     TooShort,
 }
 
@@ -94,10 +95,10 @@ impl CaptureStats {
     pub fn empty_cause(&self) -> EmptyCapture {
         if self.raw_samples == 0 {
             EmptyCapture::NoBuffers
-        } else if self.peak < SILENCE_PEAK {
-            EmptyCapture::Silence
         } else if self.duration_ms() < MIN_NO_SPEECH_MS {
             EmptyCapture::TooShort
+        } else if self.peak < SILENCE_PEAK {
+            EmptyCapture::Silence
         } else {
             EmptyCapture::NoSpeech
         }
