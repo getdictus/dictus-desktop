@@ -744,12 +744,13 @@ impl ShortcutAction for TranscribeAction {
     }
 }
 
-/// The `recording-error` type to report for a recording that kept no
-/// samples. `None` for an accidental tap.
-fn empty_recording_notice(cause: EmptyCapture) -> Option<&'static str> {
+/// What a recording that kept no samples tells the user: the `recording-error`
+/// type for the main window, and the overlay pill, which stays visible when the
+/// main window is closed. `None` for an accidental tap.
+fn empty_recording_notice(cause: EmptyCapture) -> Option<(&'static str, OverlayError)> {
     match cause {
-        EmptyCapture::Silence => Some("no_audio_captured"),
-        EmptyCapture::NoSpeech => Some("no_speech_detected"),
+        EmptyCapture::Silence => Some(("no_audio_captured", OverlayError::NoAudioCaptured)),
+        EmptyCapture::NoSpeech => Some(("no_speech_detected", OverlayError::NoSpeechDetected)),
         EmptyCapture::NoBuffers | EmptyCapture::TooShort => None,
     }
 }
@@ -802,7 +803,7 @@ fn spawn_transcription_task(
             if samples.is_empty() {
                 let cause = stats.empty_cause();
                 match empty_recording_notice(cause) {
-                    Some(error_type) => {
+                    Some((error_type, overlay_error)) => {
                         warn!("Recording produced no audio samples ({cause:?}: {stats}); skipping persistence");
                         let _ = ah.emit(
                             "recording-error",
@@ -811,14 +812,15 @@ fn spawn_transcription_task(
                                 detail: None,
                             },
                         );
+                        flash_error_overlay(&ah, overlay_error);
                     }
                     None => {
                         debug!(
                             "Recording produced no audio samples ({cause:?}); skipping persistence"
-                        )
+                        );
+                        utils::hide_recording_overlay(&ah);
                     }
                 }
-                utils::hide_recording_overlay(&ah);
                 change_tray_icon(&ah, TrayIconState::Idle);
             } else {
                 // Save WAV concurrently with transcription
@@ -1205,7 +1207,7 @@ mod actions_tests {
     fn silent_recording_tells_the_user_no_audio_was_captured() {
         assert_eq!(
             empty_recording_notice(EmptyCapture::Silence),
-            Some("no_audio_captured")
+            Some(("no_audio_captured", OverlayError::NoAudioCaptured))
         );
     }
 
@@ -1213,7 +1215,7 @@ mod actions_tests {
     fn recording_without_speech_says_so() {
         assert_eq!(
             empty_recording_notice(EmptyCapture::NoSpeech),
-            Some("no_speech_detected")
+            Some(("no_speech_detected", OverlayError::NoSpeechDetected))
         );
     }
 

@@ -12,12 +12,16 @@ type OverlayState =
   | "transcribing"
   | "processing"
   | "post-process-unavailable"
-  | "transcription-failed";
+  | "transcription-failed"
+  | "no-audio-captured"
+  | "no-speech-detected";
 
 // The error states render a static text pill instead of the bars.
 const ERROR_TEXT_KEYS: Partial<Record<OverlayState, string>> = {
   "post-process-unavailable": "overlay.postProcessUnavailable",
   "transcription-failed": "overlay.transcriptionFailed",
+  "no-audio-captured": "errors.noAudioCapturedTitle",
+  "no-speech-detected": "errors.noSpeechDetectedTitle",
 };
 
 const BAR_COUNT = 30;
