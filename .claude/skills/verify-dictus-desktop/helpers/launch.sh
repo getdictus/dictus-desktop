@@ -185,7 +185,11 @@ launched="$(date +%s)"
 wrap=()
 # -s 0 cuts string and buffer contents, but strace still prints paths in full and decodes structures:
 # the trace stays private evidence. Trace only what the check needs (e.g. tgkill,rt_sigaction).
-[ -n "$strace_calls" ] && wrap=(strace -f -qq --seccomp-bpf -tt -s 0 -e "trace=$strace_calls" -o "$run/strace.txt")
+if [ -n "$strace_calls" ]; then
+  # Owner-only, created before strace opens it (strace -o keeps an existing file's mode). No global umask: the app would inherit it.
+  install -m 600 /dev/null "$run/strace.txt"
+  wrap=(strace -f -qq --seccomp-bpf -tt -s 0 -e "trace=$strace_calls" -o "$run/strace.txt")
+fi
 setsid "${app_env[@]}" "${wrap[@]}" "$bin" < /dev/null > "$run/app.log" 2>&1 &
 app=$!
 ledger_set "$run" APP "$(pid_ref "$app")"

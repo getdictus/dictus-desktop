@@ -6,6 +6,10 @@
 //! threading (`Source/WTF/wtf/posix/ThreadingPOSIX.cpp`). Dictus reads `SIGUSR1` and
 //! `SIGUSR2` as remote controls, so each garbage collection started a Smart Mode
 //! recording, and an external `kill -USR1` ran into JavaScriptCore's handler and crashed.
+//!
+//! JavaScriptCore also parses every `JSC_*` variable as one of its options, so it prints
+//! "invalid option" for this one; under `JSC_validateOptions=true`, a WebKit debugging
+//! option that rejects any unknown `JSC_*` variable, it aborts at startup instead.
 
 use log::{info, warn};
 use std::ffi::OsStr;
