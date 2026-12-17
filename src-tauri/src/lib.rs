@@ -13,6 +13,7 @@ mod input;
 mod llm_client;
 pub mod logging;
 mod managers;
+pub mod meeting;
 mod overlay;
 pub mod portable;
 #[cfg(target_os = "linux")]
@@ -20,6 +21,7 @@ mod primary_selection;
 mod settings;
 mod shortcut;
 mod signal_handle;
+mod spoken_punctuation;
 mod transcription_coordinator;
 mod tray;
 mod tray_i18n;
@@ -612,6 +614,9 @@ pub fn run(cli_args: CliArgs) {
             commands::file_transcription::transcribe_audio_file,
             commands::file_transcription::cancel_file_transcription,
             helpers::clamshell::is_laptop,
+            meeting::commands::start_meeting_recording,
+            meeting::commands::stop_meeting_recording,
+            meeting::commands::meeting_recording_status,
         ])
         .events(collect_events![
             managers::history::HistoryUpdatePayload,
@@ -701,6 +706,7 @@ pub fn run(cli_args: CliArgs) {
             Some(vec![]),
         ))
         .manage(cli_args.clone())
+        .manage(meeting::MeetingRecorder::default())
         .setup(move |app| {
             specta_builder.mount_events(app);
 
@@ -822,6 +828,12 @@ pub fn run(cli_args: CliArgs) {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = &event {
                 show_main_window(app);
+            }
+            // Every quit path ends here: finalize a meeting recording's open files.
+            if let tauri::RunEvent::Exit = &event {
+                if let Some(recorder) = app.try_state::<meeting::MeetingRecorder>() {
+                    recorder.stop();
+                }
             }
             let _ = (app, event); // suppress unused warnings on non-macOS
         });

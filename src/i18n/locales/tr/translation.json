@@ -651,6 +651,36 @@
         "title": "Güncelleyici Yeniden Başlatmasını Simüle Et",
         "description": "Dictus'u, tauri-plugin-updater'ın güncelleme uyguladıktan sonra kullandığı aynı API aracılığıyla yeniden başlatır. Tek kullanımlık bir test sürümü yayınlamadan SHUT-03'ü (güncellemeden sonra temiz yeniden başlatma) doğrulamak için kullan.",
         "button": "Yeniden Başlatmayı Simüle Et"
+      },
+      "meeting": {
+        "flag": {
+          "label": "Meeting recording (experimental)",
+          "description": "Record a meeting as two tracks: Me (your microphone) and Others (the sound your computer plays). Off by default. The files stay on this computer."
+        },
+        "recorder": {
+          "title": "Meeting recorder",
+          "description": "Recording starts only when you press Start. It stops when you press Stop, leave this page or turn the switch off. Closing the window only hides it: the recording goes on until you stop it or quit Dictus."
+        },
+        "start": "Start",
+        "stop": "Stop",
+        "recording": "Recording",
+        "opening": "Opening the microphone and the system audio. If macOS asks for permission, answer the prompt.",
+        "tracks": {
+          "me": "Me",
+          "others": "Others"
+        },
+        "folder": "Folder",
+        "last": "Last recording: {{duration}}",
+        "lost": "{{ms}} ms lost",
+        "streamErrors": "{{count}} stream errors",
+        "errors": {
+          "alreadyRecording": "A meeting is already being recorded.",
+          "lowDiskSpace": "Not enough free space: {{available}} MB free, at least {{required}} MB needed.",
+          "noDevice": "No default device for {{track}}.",
+          "openTimedOut": "Opening {{track}} did not finish within {{seconds}} s. macOS may be waiting for a permission: answer the prompt, or allow Dictus in System Settings, Privacy & Security (Microphone, and Screen & System Audio Recording), then start again.",
+          "openFailed": "Cannot open {{track}}: {{message}}",
+          "io": "Cannot record: {{message}}"
+        }
       }
     },
     "about": {

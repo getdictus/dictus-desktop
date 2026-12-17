@@ -4,5 +4,7 @@
 <dict>
   <key>NSMicrophoneUsageDescription</key>
   <string>Request microphone access to transcribe audio locally</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Record the sound of your calls, only when you start a meeting recording. It stays on this computer.</string>
 </dict>
 </plist>
