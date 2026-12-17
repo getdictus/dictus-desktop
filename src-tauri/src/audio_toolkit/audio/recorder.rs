@@ -596,10 +596,15 @@ mod tests {
         is_microphone_access_denied, is_no_input_device_error, CaptureStats, EmptyCapture,
     };
 
+    /// `ms` milliseconds at 48 kHz, delivered in 10 ms buffers plus a remainder.
     fn captured(ms: u64, level: f32) -> CaptureStats {
         let mut stats = CaptureStats::new(48_000);
         for _ in 0..ms / 10 {
             stats.add_raw(&[level; 480]);
+        }
+        let rest = (ms % 10) as usize * 48;
+        if rest > 0 {
+            stats.add_raw(&vec![level; rest]);
         }
         stats
     }
@@ -610,8 +615,15 @@ mod tests {
     }
 
     #[test]
-    fn empty_capture_of_zeros_is_silence_at_any_length() {
-        assert_eq!(captured(50, 0.0).empty_cause(), EmptyCapture::Silence);
+    fn brief_tap_on_a_muted_microphone_stays_silent() {
+        assert_eq!(captured(50, 0.0).empty_cause(), EmptyCapture::TooShort);
+        assert_eq!(captured(999, 0.0).empty_cause(), EmptyCapture::TooShort);
+    }
+
+    #[test]
+    fn held_dictation_on_a_muted_microphone_is_silence() {
+        assert_eq!(captured(1_000, 0.0).empty_cause(), EmptyCapture::Silence);
+        assert_eq!(captured(3_000, 0.0).empty_cause(), EmptyCapture::Silence);
         assert_eq!(captured(21_000, 0.0).empty_cause(), EmptyCapture::Silence);
         assert_eq!(captured(3_000, 5.0e-5).empty_cause(), EmptyCapture::Silence);
     }
@@ -619,6 +631,8 @@ mod tests {
     #[test]
     fn empty_capture_with_sound_is_no_speech_once_long_enough() {
         assert_eq!(captured(300, 0.01).empty_cause(), EmptyCapture::TooShort);
+        assert_eq!(captured(999, 0.01).empty_cause(), EmptyCapture::TooShort);
+        assert_eq!(captured(1_000, 0.01).empty_cause(), EmptyCapture::NoSpeech);
         assert_eq!(captured(3_000, 0.01).empty_cause(), EmptyCapture::NoSpeech);
     }
 
