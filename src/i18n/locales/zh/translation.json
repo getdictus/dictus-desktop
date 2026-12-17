@@ -592,7 +592,12 @@
       },
       "cohereNanoTrial": {
         "label": "试用 Cohere Nano",
-        "description": "在模型列表中显示 Cohere Nano 模型以供试用。关闭后会再次隐藏，并切换回您之前的模型。"
+        "description": "在模型列表中显示 Cohere Nano 模型以供试用。关闭后会再次隐藏，并切换回您之前的模型。",
+        "errors": {
+          "busy": "仍有模型正在加载，因此 Cohere Nano 试用未更改。请稍后重试。",
+          "noModel": "Cohere Nano 试用已关闭，但无法选择其他模型。请选择或下载其他模型。",
+          "failed": "无法更改 Cohere Nano 试用：{{error}}"
+        }
       },
       "updateChecks": {
         "label": "检查更新",

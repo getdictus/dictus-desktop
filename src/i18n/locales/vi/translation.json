@@ -592,7 +592,12 @@
       },
       "cohereNanoTrial": {
         "label": "Dùng thử Cohere Nano",
-        "description": "Hiển thị mô hình Cohere Nano trong danh sách mô hình để dùng thử. Khi tắt, mô hình bị ẩn và ứng dụng quay lại mô hình trước đó của bạn."
+        "description": "Hiển thị mô hình Cohere Nano trong danh sách mô hình để dùng thử. Khi tắt, mô hình bị ẩn và ứng dụng quay lại mô hình trước đó của bạn.",
+        "errors": {
+          "busy": "Một mô hình vẫn đang tải nên chế độ dùng thử Cohere Nano chưa được thay đổi. Hãy thử lại sau giây lát.",
+          "noModel": "Chế độ dùng thử Cohere Nano đã tắt nhưng không chọn được mô hình nào khác. Hãy chọn hoặc tải xuống một mô hình khác.",
+          "failed": "Không thể thay đổi chế độ dùng thử Cohere Nano: {{error}}"
+        }
       },
       "updateChecks": {
         "label": "Kiểm tra cập nhật",

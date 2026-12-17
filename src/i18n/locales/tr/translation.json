@@ -592,7 +592,12 @@
       },
       "cohereNanoTrial": {
         "label": "Cohere Nano denemesi",
-        "description": "Denemek için Cohere Nano modelini model listesinde gösterir. Kapatıldığında yeniden gizlenir ve önceki modelinize geri dönülür."
+        "description": "Denemek için Cohere Nano modelini model listesinde gösterir. Kapatıldığında yeniden gizlenir ve önceki modelinize geri dönülür.",
+        "errors": {
+          "busy": "Bir model hâlâ yükleniyor, bu yüzden Cohere Nano denemesi değiştirilmedi. Birazdan tekrar deneyin.",
+          "noModel": "Cohere Nano denemesi kapatıldı ancak başka bir model seçilemedi. Başka bir model seçin veya indirin.",
+          "failed": "Cohere Nano denemesi değiştirilemedi: {{error}}"
+        }
       },
       "updateChecks": {
         "label": "Güncellemeleri Kontrol Et",

@@ -1276,12 +1276,17 @@ impl ModelManager {
         .map_err(|e| anyhow::anyhow!("SHA256 task panicked: {}", e))?;
         verify_result?;
 
-        // A cancel that arrives during verification (the Nano trial switched off, or the
-        // user) must win over installing the file. The partial file is complete at this
-        // point and a resume would ask for an empty range, so it goes too.
-        if cancel_flag.load(Ordering::Relaxed) {
+        // The Cohere Nano trial was switched off during verification: Nano is no longer
+        // listed, so it is not installed. The partial file is complete at this point and
+        // a resume would ask for an empty range, so it goes too. Every other model keeps
+        // the usual behaviour (a cancel during verification does not stop the install).
+        if self.get_model_info(model_id).is_none() {
             let _ = fs::remove_file(&partial_path);
-            info!("Download cancelled for {} during verification", model_id);
+            info!(
+                "Download of {} stopped after verification: model no longer listed",
+                model_id
+            );
+            let _ = self.app_handle.emit("model-download-cancelled", model_id);
             return Ok(());
         }
         let _ = self

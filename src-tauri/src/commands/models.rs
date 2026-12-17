@@ -1,7 +1,7 @@
 use crate::managers::model::{fallback_model, ModelInfo, ModelManager, COHERE_NANO_MODEL_ID};
-use crate::managers::nano_trial;
-use crate::managers::transcription::{ModelStateEvent, TranscriptionManager};
-use crate::settings::{get_settings, write_settings, ModelUnloadTimeout};
+use crate::managers::nano_trial::{self, SettingsStore, TRIAL_BUSY, TRIAL_NO_MODEL};
+use crate::managers::transcription::{LoadingGuard, ModelStateEvent, TranscriptionManager};
+use crate::settings::{get_settings, write_settings, AppSettings, ModelUnloadTimeout};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -77,15 +77,27 @@ pub async fn delete_model(
 /// unless the unload timeout is set to "Immediately" (in which case the model
 /// will be loaded on-demand during the next transcription).
 pub fn switch_active_model(app: &AppHandle, model_id: &str) -> Result<(), String> {
-    let model_manager = app.state::<Arc<ModelManager>>();
     let transcription_manager = app.state::<Arc<TranscriptionManager>>();
 
     // Atomically claim the loading slot — prevents concurrent model loads
     // from tray double-clicks or overlapping commands. The guard resets the
     // flag on drop (including early returns, errors, and panics).
-    let _loading_guard = transcription_manager
+    let loading_guard = transcription_manager
         .try_start_loading()
         .ok_or_else(|| "Model load already in progress".to_string())?;
+
+    switch_active_model_with_slot(app, model_id, &loading_guard)
+}
+
+/// [`switch_active_model`] for a caller that already holds the loading slot
+/// (the Cohere Nano switch, which keeps it until the previous model is back).
+fn switch_active_model_with_slot(
+    app: &AppHandle,
+    model_id: &str,
+    _loading_guard: &LoadingGuard,
+) -> Result<(), String> {
+    let model_manager = app.state::<Arc<ModelManager>>();
+    let transcription_manager = app.state::<Arc<TranscriptionManager>>();
 
     // Check if model exists and is available
     let model_info = model_manager
@@ -170,10 +182,26 @@ pub async fn set_active_model(
     switch_active_model(&app_handle, &model_id)
 }
 
-/// The Debug switch for the Cohere Nano trial. Turning it off while Nano is the
-/// active model unloads Nano and goes back to the model selected before it. That
-/// model stays recorded until the replacement is loaded; if none can be loaded,
-/// the command fails rather than reporting success with no model selected.
+/// The app's settings store, as the Cohere Nano trial reads and writes it.
+struct AppStore<'a>(&'a AppHandle);
+
+impl SettingsStore for AppStore<'_> {
+    fn load(&self) -> AppSettings {
+        get_settings(self.0)
+    }
+    fn save(&self, settings: AppSettings) {
+        write_settings(self.0, settings);
+    }
+}
+
+/// The Debug switch for the Cohere Nano trial. The command first takes the
+/// model loading slot (waiting up to 30 s), so no model switch or load runs
+/// between reading and writing the setting; if the slot stays busy it changes
+/// nothing and fails with `trial_busy: …`. Turning the trial off unloads a
+/// resident Nano whatever model is selected and, if Nano was selected, goes back
+/// to the model selected before it, still holding the slot. That model stays
+/// recorded until the replacement is selected; if none can be, the command fails
+/// with `trial_no_model: …` rather than reporting success with no model selected.
 #[tauri::command]
 #[specta::specta]
 pub async fn change_cohere_nano_trial_setting(
@@ -181,16 +209,18 @@ pub async fn change_cohere_nano_trial_setting(
     enabled: bool,
 ) -> Result<(), String> {
     let model_manager = app_handle.state::<Arc<ModelManager>>();
+    let transcription_manager = app_handle.state::<Arc<TranscriptionManager>>();
 
-    let mut settings = get_settings(&app_handle);
-    let nano_was_active = if enabled {
-        settings.cohere_nano_trial = true;
-        false
-    } else {
-        nano_trial::turn_trial_off(&mut settings)
-    };
-    let previous = settings.model_before_cohere_nano.clone();
-    write_settings(&app_handle, settings);
+    let (loading_guard, change) = nano_trial::change_trial(
+        transcription_manager.loading_slot(),
+        &AppStore(&app_handle),
+        enabled,
+        Duration::from_secs(30),
+    )
+    .map_err(|_| {
+        log::warn!("Cohere Nano switch: model loading slot still busy after 30 s, nothing changed");
+        format!("{TRIAL_BUSY}: a model is still loading, nothing was changed")
+    })?;
 
     // Checked after the setting is written: a Nano download that registers later sees Nano
     // unlisted and stops by itself (download_model re-checks the catalogue).
@@ -198,22 +228,18 @@ pub async fn change_cohere_nano_trial_setting(
         let _ = model_manager.cancel_download(COHERE_NANO_MODEL_ID);
     }
 
-    let restored = if nano_was_active {
-        let transcription_manager = app_handle.state::<Arc<TranscriptionManager>>();
-        if let Err(e) = transcription_manager.unload_model() {
-            log::warn!("Failed to unload Cohere Nano: {}", e);
-        }
-        // A Nano load still in flight drops its engine (the trial is off); wait for it
-        // to free the loading slot before loading the replacement.
-        if !transcription_manager.wait_while_loading(Duration::from_secs(30)) {
-            log::warn!(
-                "A model load was still running 30 s after the Cohere Nano trial was turned off"
-            );
-        }
-        let fallback = fallback_model(&model_manager.get_available_models(), previous.as_deref());
+    if !enabled {
+        transcription_manager.evict_cohere_nano_after(&change);
+    }
+
+    let restored = if change.nano_was_selected {
+        let fallback = fallback_model(
+            &model_manager.get_available_models(),
+            change.previous.as_deref(),
+        );
         log::info!("Cohere Nano trial off, back to model {:?}", fallback);
         match fallback {
-            Some(model_id) => switch_active_model(&app_handle, &model_id),
+            Some(model_id) => switch_active_model_with_slot(&app_handle, &model_id, &loading_guard),
             None => Err("no downloaded model to go back to".to_string()),
         }
     } else {
@@ -230,9 +256,9 @@ pub async fn change_cohere_nano_trial_setting(
         },
     );
 
-    match restored {
+    let result = match restored {
         Ok(()) => {
-            if nano_was_active {
+            if change.nano_was_selected {
                 let mut settings = get_settings(&app_handle);
                 settings.model_before_cohere_nano = None;
                 write_settings(&app_handle, settings);
@@ -245,11 +271,12 @@ pub async fn change_cohere_nano_trial_setting(
                 e
             );
             Err(format!(
-                "The Cohere Nano trial is off, but no model could be selected: {}",
-                e
+                "{TRIAL_NO_MODEL}: the Cohere Nano trial is off, but no model could be selected: {e}"
             ))
         }
-    }
+    };
+    drop(loading_guard);
+    result
 }
 
 #[tauri::command]

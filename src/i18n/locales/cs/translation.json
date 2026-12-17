@@ -592,7 +592,12 @@
       },
       "cohereNanoTrial": {
         "label": "Zkouška Cohere Nano",
-        "description": "Zobrazí model Cohere Nano v seznamu modelů, abyste ho mohli vyzkoušet. Po vypnutí se znovu skryje a aplikace se vrátí k předchozímu modelu."
+        "description": "Zobrazí model Cohere Nano v seznamu modelů, abyste ho mohli vyzkoušet. Po vypnutí se znovu skryje a aplikace se vrátí k předchozímu modelu.",
+        "errors": {
+          "busy": "Model se stále načítá, takže zkušební režim Cohere Nano nebyl změněn. Zkuste to za chvíli znovu.",
+          "noModel": "Zkušební režim Cohere Nano je vypnutý, ale nepodařilo se vybrat jiný model. Vyberte nebo stáhněte jiný model.",
+          "failed": "Zkušební režim Cohere Nano nelze změnit: {{error}}"
+        }
       },
       "updateChecks": {
         "label": "Kontrolovat aktualizace",

@@ -592,7 +592,12 @@
       },
       "cohereNanoTrial": {
         "label": "Cohere Nano 체험",
-        "description": "모델 목록에 Cohere Nano 모델을 표시하여 체험합니다. 끄면 다시 숨겨지고 이전 모델로 돌아갑니다."
+        "description": "모델 목록에 Cohere Nano 모델을 표시하여 체험합니다. 끄면 다시 숨겨지고 이전 모델로 돌아갑니다.",
+        "errors": {
+          "busy": "모델을 아직 불러오는 중이라 Cohere Nano 체험이 변경되지 않았습니다. 잠시 후 다시 시도하세요.",
+          "noModel": "Cohere Nano 체험이 꺼졌지만 다른 모델을 선택할 수 없었습니다. 다른 모델을 선택하거나 다운로드하세요.",
+          "failed": "Cohere Nano 체험을 변경할 수 없습니다: {{error}}"
+        }
       },
       "updateChecks": {
         "label": "업데이트 확인",

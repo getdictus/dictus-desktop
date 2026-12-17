@@ -592,7 +592,12 @@
       },
       "cohereNanoTrial": {
         "label": "Prueba de Cohere Nano",
-        "description": "Muestra el modelo Cohere Nano en la lista de modelos para probarlo. Al desactivarlo se oculta de nuevo y se vuelve a tu modelo anterior."
+        "description": "Muestra el modelo Cohere Nano en la lista de modelos para probarlo. Al desactivarlo se oculta de nuevo y se vuelve a tu modelo anterior.",
+        "errors": {
+          "busy": "Todavía se está cargando un modelo, así que la prueba de Cohere Nano no se ha cambiado. Inténtalo de nuevo en un momento.",
+          "noModel": "La prueba de Cohere Nano está desactivada, pero no se ha podido seleccionar otro modelo. Selecciona o descarga otro modelo.",
+          "failed": "No se ha podido cambiar la prueba de Cohere Nano: {{error}}"
+        }
       },
       "updateChecks": {
         "label": "Buscar Actualizaciones",

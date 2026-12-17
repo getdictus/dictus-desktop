@@ -1,9 +1,80 @@
 //! Rules of the Cohere Nano trial that do not need a loaded engine, kept apart so
 //! they are unit-tested in CI (which swaps `transcription.rs` for a mock).
 
+use crate::managers::loading_slot::{LoadingGuard, LoadingSlot};
 use crate::managers::model::COHERE_NANO_MODEL_ID;
 use crate::settings::AppSettings;
 use anyhow::Result;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// Start of the command's error when the loading slot stayed busy: nothing changed.
+pub const TRIAL_BUSY: &str = "trial_busy";
+/// Start of the command's error when the trial is off but no model could be selected.
+pub const TRIAL_NO_MODEL: &str = "trial_no_model";
+
+/// Where the trial reads and writes the settings (the app's store; a plain value in tests).
+pub trait SettingsStore {
+    fn load(&self) -> AppSettings;
+    fn save(&self, settings: AppSettings);
+}
+
+/// What turning the trial on or off changed in the settings.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrialChange {
+    pub enabled: bool,
+    /// Nano was the selected model when the trial was turned off.
+    pub nano_was_selected: bool,
+    /// The model used before Nano, to go back to.
+    pub previous: Option<String>,
+}
+
+/// The loading slot stayed busy: the setting was not changed.
+#[derive(Debug, PartialEq)]
+pub struct TrialBusy;
+
+/// Turn the trial on or off while holding the loading slot, so that no model
+/// switch or load can run between reading and writing the settings. The slot is
+/// awaited and taken in one step; the guard is returned so the caller keeps it
+/// until it has gone back to the previous model.
+pub fn change_trial<S: SettingsStore>(
+    slot: &Arc<LoadingSlot>,
+    store: &S,
+    enabled: bool,
+    wait: Duration,
+) -> Result<(LoadingGuard, TrialChange), TrialBusy> {
+    let guard = slot.take_within(wait).ok_or(TrialBusy)?;
+    let mut settings = store.load();
+    let nano_was_selected = if enabled {
+        settings.cohere_nano_trial = true;
+        false
+    } else {
+        turn_trial_off(&mut settings)
+    };
+    let previous = settings.model_before_cohere_nano.clone();
+    store.save(settings);
+    Ok((
+        guard,
+        TrialChange {
+            enabled,
+            nano_was_selected,
+            previous,
+        },
+    ))
+}
+
+/// After the trial is turned off, take Nano out of the engine slot whatever model
+/// is selected; any other resident engine stays. Returns the evicted engine.
+pub fn evict_after_trial_change<E>(
+    change: &TrialChange,
+    engine: &mut Option<E>,
+    is_nano: impl Fn(&E) -> bool,
+) -> Option<E> {
+    if change.enabled || !engine.as_ref().is_some_and(&is_nano) {
+        return None;
+    }
+    engine.take()
+}
 
 /// Whether an engine may become (or stay) the resident one. Only Cohere Nano
 /// depends on the trial switch; every other engine is always allowed.
@@ -119,5 +190,119 @@ mod tests {
         other.selected_model = "turbo".to_string();
         assert!(!turn_trial_off(&mut other));
         assert_eq!(other.selected_model, "turbo");
+    }
+
+    struct Store(std::sync::Mutex<AppSettings>);
+    impl SettingsStore for Store {
+        fn load(&self) -> AppSettings {
+            self.0.lock().unwrap().clone()
+        }
+        fn save(&self, settings: AppSettings) {
+            *self.0.lock().unwrap() = settings;
+        }
+    }
+
+    #[test]
+    fn turning_the_trial_off_waits_for_a_nano_selection_in_progress() {
+        use std::sync::mpsc;
+        use std::thread;
+
+        let mut settings = get_default_settings();
+        settings.cohere_nano_trial = true;
+        settings.selected_model = "parakeet-tdt-0.6b-v3".to_string();
+        let store = Arc::new(Store(std::sync::Mutex::new(settings)));
+        let slot = LoadingSlot::new();
+
+        // A switch to Nano holds the slot (as switch_active_model does), passes its
+        // catalogue check, pauses, then writes Nano.
+        let (validated_tx, validated_rx) = mpsc::channel();
+        let switch = {
+            let (slot, store) = (slot.clone(), store.clone());
+            thread::spawn(move || {
+                let _guard = slot.try_take().expect("switch takes the slot");
+                assert!(store.load().cohere_nano_trial, "Nano still listed");
+                validated_tx.send(()).unwrap();
+                thread::sleep(Duration::from_millis(150));
+                let mut s = store.load();
+                s.selected_model = COHERE_NANO_MODEL_ID.to_string();
+                s.model_before_cohere_nano = Some("parakeet-tdt-0.6b-v3".to_string());
+                store.save(s);
+            })
+        };
+        validated_rx.recv().unwrap();
+
+        let (_guard, change) =
+            change_trial(&slot, &*store, false, Duration::from_secs(5)).expect("slot freed");
+        switch.join().unwrap();
+
+        assert!(
+            change.nano_was_selected,
+            "the switch-off saw the Nano selection and goes back to the previous model"
+        );
+        assert_eq!(change.previous.as_deref(), Some("parakeet-tdt-0.6b-v3"));
+        let s = store.load();
+        assert!(!s.cohere_nano_trial);
+        assert_ne!(
+            s.selected_model, COHERE_NANO_MODEL_ID,
+            "no hidden Nano selection left"
+        );
+    }
+
+    #[test]
+    fn turning_the_trial_off_fails_without_change_while_the_slot_stays_busy() {
+        let mut settings = get_default_settings();
+        settings.cohere_nano_trial = true;
+        let store = Store(std::sync::Mutex::new(settings));
+        let slot = LoadingSlot::new();
+        let _held = slot.try_take().unwrap();
+        assert_eq!(
+            change_trial(&slot, &store, false, Duration::from_millis(30)).err(),
+            Some(TrialBusy)
+        );
+        assert!(store.load().cohere_nano_trial, "nothing written");
+    }
+
+    #[test]
+    fn a_resident_nano_is_evicted_even_when_another_model_is_selected() {
+        // Trial off while Parakeet is selected (a switch from Nano that had not
+        // replaced the engine yet, or unload set to Immediately): Nano is resident.
+        let change = TrialChange {
+            enabled: false,
+            nano_was_selected: false,
+            previous: None,
+        };
+        let mut engine = Some("nano");
+        assert_eq!(
+            evict_after_trial_change(&change, &mut engine, |e| *e == "nano"),
+            Some("nano")
+        );
+        assert_eq!(engine, None);
+
+        // Any other resident engine stays, whatever was selected.
+        for nano_was_selected in [false, true] {
+            let change = TrialChange {
+                enabled: false,
+                nano_was_selected,
+                previous: None,
+            };
+            let mut engine = Some("parakeet");
+            assert_eq!(
+                evict_after_trial_change(&change, &mut engine, |e| *e == "nano"),
+                None
+            );
+            assert_eq!(engine, Some("parakeet"));
+        }
+
+        // Turning the trial on evicts nothing.
+        let change = TrialChange {
+            enabled: true,
+            nano_was_selected: false,
+            previous: None,
+        };
+        let mut engine = Some("nano");
+        assert_eq!(
+            evict_after_trial_change(&change, &mut engine, |e| *e == "nano"),
+            None
+        );
     }
 }

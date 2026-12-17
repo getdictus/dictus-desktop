@@ -592,7 +592,12 @@
       },
       "cohereNanoTrial": {
         "label": "Cohere-Nano-Test",
-        "description": "Zeigt das Modell Cohere Nano in der Modellliste, um es zu testen. Ausgeschaltet wird es wieder ausgeblendet und dein vorheriges Modell wird wieder verwendet."
+        "description": "Zeigt das Modell Cohere Nano in der Modellliste, um es zu testen. Ausgeschaltet wird es wieder ausgeblendet und dein vorheriges Modell wird wieder verwendet.",
+        "errors": {
+          "busy": "Ein Modell wird noch geladen, daher wurde der Cohere-Nano-Test nicht geändert. Versuche es gleich noch einmal.",
+          "noModel": "Der Cohere-Nano-Test ist aus, aber es konnte kein anderes Modell ausgewählt werden. Wähle ein anderes Modell aus oder lade eines herunter.",
+          "failed": "Der Cohere-Nano-Test konnte nicht geändert werden: {{error}}"
+        }
       },
       "updateChecks": {
         "label": "Nach Updates suchen",

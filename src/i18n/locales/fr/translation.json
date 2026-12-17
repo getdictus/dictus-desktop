@@ -592,7 +592,12 @@
       },
       "cohereNanoTrial": {
         "label": "Essai Cohere Nano",
-        "description": "Affiche le modèle Cohere Nano dans la liste des modèles, pour l'essayer. Éteint, il disparaît et l'app revient à votre modèle précédent."
+        "description": "Affiche le modèle Cohere Nano dans la liste des modèles, pour l'essayer. Éteint, il disparaît et l'app revient à votre modèle précédent.",
+        "errors": {
+          "busy": "Un modèle est encore en cours de chargement : l'essai Cohere Nano n'a pas été modifié. Réessayez dans un instant.",
+          "noModel": "L'essai Cohere Nano est éteint, mais aucun autre modèle n'a pu être sélectionné. Sélectionnez ou téléchargez un autre modèle.",
+          "failed": "L'essai Cohere Nano n'a pas pu être modifié : {{error}}"
+        }
       },
       "updateChecks": {
         "label": "Vérifier les mises à jour",

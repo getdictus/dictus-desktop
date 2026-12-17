@@ -592,7 +592,12 @@
       },
       "cohereNanoTrial": {
         "label": "Cohere Nano trial",
-        "description": "Show the Cohere Nano model in the model list, to try it. Turning this off hides it again and switches back to your previous model."
+        "description": "Show the Cohere Nano model in the model list, to try it. Turning this off hides it again and switches back to your previous model.",
+        "errors": {
+          "busy": "A model is still loading, so the Cohere Nano trial was not changed. Try again in a moment.",
+          "noModel": "The Cohere Nano trial is off, but no other model could be selected. Select or download another model.",
+          "failed": "The Cohere Nano trial could not be changed: {{error}}"
+        }
       },
       "updateChecks": {
         "label": "Check for Updates",
