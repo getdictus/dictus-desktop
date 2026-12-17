@@ -17,6 +17,7 @@ The Models page lists the downloaded models (the active one marked « Active »)
 - `models.languages`: « All Languages » filter. — present
 - `models.preparation`: the model loads on selection (`Successfully loaded transcription model`). — present
 - `models.long-audio` _(desktop-only)_: a recording longer than the engine's window (Parakeet V3 6 s; Moonshine Base, streaming Moonshine and Canary 20 s) is transcribed in windows cut at pauses and joined (`audio_toolkit/long_audio.rs`, #82, #85). Proof: `Transcribing Ns of audio in N windows` in the app's log, and the long clips' WER in `bench.sh`. Shorter recordings and other engines (Whisper, SenseVoice, GigaAM, Cohere) take one call. — present
+- `models.cohere-nano-trial` _(desktop-only, trial, #43)_: Cohere Transcribe 2 Nano (Q8_0 GGUF, 503 MB, 14 languages, engine `transcribe-cpp`) is listed only while Settings → Debug → « Cohere Nano trial » is on (off by default). Off: absent from the catalogue, the footer and onboarding, even with its file on disk. Turning it off while Nano is active unloads it and returns to the model used before Nano (`model_before_cohere_nano`), else the first downloaded model by name; log `Cohere Nano trial off, back to model …`. Nano splits audio past 35 s itself (`cohere_v2: long form: … piece(s)` in the log). Tier 1 proof 2026-12-17: `journey-dictation.sh` all-fr/all-en and `journey-long-dictation.sh` (3 min 11 s) with Nano, then the switch off and Parakeet back. — trial
 - `models.custom` _(desktop-only)_: models not in the catalogue show « Not officially supported ». — present
 
 ## How to get to it (user POV)
@@ -39,4 +40,7 @@ Preconditions: `READY`, `journey-onboarding.sh` → `PASS` (Moonshine V2 Tiny ac
 
 - Every download is real and comes from `blob.handy.computer`. Stay with Moonshine V2 Tiny unless the change needs another model.
 - Whisper models use whisper.cpp with Vulkan on Linux. On this machine the user `pierre` cannot open `/dev/dri/renderD128` (group `render`), so the app logs `ggml_vulkan: No devices found.` and Whisper runs on the CPU (measured 2026-11-18 by `bench.sh`). A Whisper timing from tier 1 is a CPU timing.
+- A model file copied into `models/` while the app runs is not seen until a download, a cancel or a delete refreshes the list (`update_download_status`), or the next start. Download through the UI instead, or seed it with `launch.sh --model`.
+- For Nano, seed nothing: launch with `--model parakeet-tdt-0.6b-v3`, turn the trial on in Debug (Ctrl+Shift+D, sidebar « Debug », toggle at 614,234 unscrolled), click its card on the Models page to download it (it becomes active), then append `MODEL=cohere-transcribe-2-nano` to the run's `run.env` so the journeys expect it.
+- The isolated data dir keeps 5 history entries by default: a series longer than that loses its first rows. Raise Advanced → History Limit (input at 535,270 after scrolling down) before a series whose rows you will read again.
 - With several models on disk and none selected, the app auto-selects the first downloaded one of a `HashMap`: not deterministic. Seed one model per launch to choose it (`launch.sh --model`).

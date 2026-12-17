@@ -61,8 +61,10 @@ remove_corpus() {
   esac
   [ -e "$1" ] && left+=("corpus $1 still present")
 }
-corpus="$(ledger_get "$run" CORPUS)"
-[ -n "$corpus" ] && [ -d "$corpus" ] && remove_corpus "$corpus"
+# Every journey of the run clones its own copy: remove each one the ledger lists, not only the last.
+for corpus in $(sed -n 's/^CORPUS=//p' "$run/run.env" 2>/dev/null | sort -u); do
+  [ -d "$corpus" ] && remove_corpus "$corpus"
+done
 # Another session's live run keeps its clone: only those older than any run can live (the watchdog TTL) go.
 for stale in $(find /tmp -maxdepth 1 -name 'verify-dictus-corpus.*' -user "$(id -u)" -mmin +"$((DICTUS_TTL_MIN + 5))" 2>/dev/null); do
   remove_corpus "$stale"
