@@ -49,6 +49,18 @@ impl LoadingSlot {
         Some(self.guard(busy))
     }
 
+    /// Take the slot only if it is free and `needed()` is true. `needed` runs under
+    /// the slot's lock, so nobody can take the slot between the check and the
+    /// taking, and a false answer leaves the slot free: other callers never see it
+    /// busy for a load that does not happen. `needed` must not take the slot itself.
+    pub fn try_take_if(self: &Arc<Self>, needed: impl FnOnce() -> bool) -> Option<LoadingGuard> {
+        let busy = self.lock();
+        if *busy || !needed() {
+            return None;
+        }
+        Some(self.guard(busy))
+    }
+
     /// Wait up to `timeout` for the slot, then take it, under one lock: nobody can
     /// take it between the end of the wait and the taking.
     pub fn take_within(self: &Arc<Self>, timeout: Duration) -> Option<LoadingGuard> {
@@ -103,5 +115,52 @@ mod tests {
         assert!(start.elapsed() >= Duration::from_millis(90));
         assert!(slot.try_take().is_none(), "the waiter now holds it");
         holder.join().unwrap();
+    }
+
+    #[test]
+    fn try_take_if_marks_the_slot_busy_only_when_the_load_is_needed() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::mpsc;
+
+        // Not needed: while the check runs, another caller is never refused, and the
+        // slot is free afterwards.
+        let slot = LoadingSlot::new();
+        let (checking_tx, checking_rx) = mpsc::channel();
+        let checker = {
+            let slot = slot.clone();
+            thread::spawn(move || {
+                slot.try_take_if(|| {
+                    checking_tx.send(()).unwrap();
+                    thread::sleep(Duration::from_millis(100));
+                    false
+                })
+                .is_none()
+            })
+        };
+        checking_rx.recv().unwrap();
+        let other = slot.try_take();
+        assert!(other.is_some(), "a switch during the check is not refused");
+        drop(other);
+        assert!(checker.join().unwrap(), "nothing taken when not needed");
+        assert!(
+            slot.try_take().is_some(),
+            "free after a check that needs nothing"
+        );
+
+        // Needed: taken.
+        let slot = LoadingSlot::new();
+        let guard = slot.try_take_if(|| true).expect("taken when needed");
+        assert!(slot.try_take().is_none());
+
+        // Busy: the check does not run.
+        let ran = AtomicBool::new(false);
+        assert!(slot
+            .try_take_if(|| {
+                ran.store(true, Ordering::SeqCst);
+                true
+            })
+            .is_none());
+        assert!(!ran.load(Ordering::SeqCst));
+        drop(guard);
     }
 }

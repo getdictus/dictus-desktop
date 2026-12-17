@@ -455,12 +455,11 @@ impl TranscriptionManager {
 
     /// Kicks off the model loading in a background thread if it's not already loaded
     pub fn initiate_model_load(&self) {
-        let Some(loading) = self.loading.try_take() else {
+        // The residency check runs under the slot's lock: the slot is marked busy
+        // only when a load starts, so a model switch is not refused meanwhile.
+        let Some(loading) = self.loading.try_take_if(|| !self.is_model_loaded()) else {
             return;
         };
-        if self.is_model_loaded() {
-            return;
-        }
 
         let self_clone = self.clone();
         thread::spawn(move || {
