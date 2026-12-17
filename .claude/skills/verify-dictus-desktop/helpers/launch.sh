@@ -9,8 +9,9 @@
 #   --wm <wm>     a real desktop on the Xvfb before the app: openbox (X11, server-side title bar) or
 #                 gnome-wayland (GNOME Shell nested as a Wayland compositor; the app runs as a Wayland client)
 #   --env K=V     add K=V to the app's environment (repeatable), e.g. GTK_CSD=1, DICTUS_DEV_NO_FOCUS=0
-#   --strace <calls>  start the app under `strace -f -e trace=<calls>`, output in <run>/strace.txt; the ledger's
-#                 APP is then strace, the app its child (ptrace_scope=1 forbids attaching to a running app)
+#   --strace <calls>  start the app under `strace -f -s 0 -e trace=<calls>`, output in <run>/strace.txt; the ledger's
+#                 APP is then strace (the group Cleanup kills), APP_DICTUS its child dictus (what the checks and
+#                 READY use). ptrace_scope=1 forbids attaching to a running app
 #   DICTUS_APP_LANG=fr_FR.UTF-8 starts the app in another locale (default en_US.UTF-8)
 #   DICTUS_XVFB_SIZE=3840x2400 sets the Xvfb screen (default 1280x900); DICTUS_GDK_SCALE=2 renders the app at 2x
 # Last line on success: READY run=<dir> display=:<n> pid=<pid> window=<id> geometry=<WxH+X+Y>
@@ -182,22 +183,30 @@ esac
 [ -n "$wm" ] && report "$run" "WM $wm $(ledger_get "$run" WM)"
 launched="$(date +%s)"
 wrap=()
-[ -n "$strace_calls" ] && wrap=(strace -f -qq --seccomp-bpf -tt -e "trace=$strace_calls" -o "$run/strace.txt")
+# -s 0: no buffer content in the trace, whatever syscalls are chosen (it stays in the evidence dir).
+[ -n "$strace_calls" ] && wrap=(strace -f -qq --seccomp-bpf -tt -s 0 -e "trace=$strace_calls" -o "$run/strace.txt")
 setsid "${app_env[@]}" "${wrap[@]}" "$bin" < /dev/null > "$run/app.log" 2>&1 &
 app=$!
 ledger_set "$run" APP "$(pid_ref "$app")"
+if [ -n "$strace_calls" ]; then
+  child=""
+  for _ in $(seq 50); do child="$(pgrep -P "$app" -x dictus || true)"; [ -n "$child" ] && break; sleep 0.2; done
+  [ -n "$child" ] || die "no dictus under strace after 10 s: see $run/app.log"
+  app="$child"
+fi
+ledger_set "$run" APP_DICTUS "$(pid_ref "$app")"
 report "$run" "LAUNCHED pid=$app display=:$n deb_sha=$(ledger_get "$run" DEB_SHA)"
 
 win="" finder=x.py
 [ "$wm" = gnome-wayland ] && finder=wm.py
 for _ in $(seq 90); do
-  ref_alive "$(ledger_get "$run" APP)" || die "dictus exited during startup: see $run/app.log"
+  ref_alive "$(app_ref "$run")" || die "dictus exited during startup: see $run/app.log"
   win="$(DISPLAY=":$n" DICTUS_VERIFY_RUN="$run" "$DICTUS_HELPERS/$finder" window 2>/dev/null | awk '{print $1}')" && [ -n "$win" ] && break
   sleep 1
 done
 [ -n "$win" ] || die "no Dictus window after 90 s: see $run/app.log"
 sleep 3
-ref_alive "$(ledger_get "$run" APP)" || die "dictus exited right after its window appeared: see $run/app.log"
+ref_alive "$(app_ref "$run")" || die "dictus exited right after its window appeared: see $run/app.log"
 report "$run" "WINDOW after $(($(date +%s) - launched))s"
 geo="$(DISPLAY=":$n" DICTUS_VERIFY_RUN="$run" "$DICTUS_HELPERS/$finder" window | awk '{print $2}')"
 DICTUS_VERIFY_RUN="$run" "$DICTUS_HELPERS/shot.sh" 00-launch > /dev/null
