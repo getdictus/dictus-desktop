@@ -741,6 +741,10 @@ impl LlmManager {
             .and_then(|n| n.to_str())
             .ok_or_else(|| "Invalid file path".to_string())?
             .to_string();
+        // The Cohere Nano transcription model lives under this name in the same folder.
+        if filename.eq_ignore_ascii_case(crate::managers::model::COHERE_NANO_FILENAME) {
+            return Err("This file name is reserved for the Cohere Nano model".to_string());
+        }
 
         let dest_path = self.models_dir.join(&filename);
 

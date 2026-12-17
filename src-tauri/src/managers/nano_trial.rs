@@ -132,6 +132,20 @@ pub fn turn_trial_off(settings: &mut AppSettings) -> bool {
     nano_was_active
 }
 
+/// Settings change for selecting `model_id` (the caller reverts it if the load fails).
+/// Selecting Nano records the model it replaces, to go back to when the trial is
+/// turned off; an empty selection (a restore that failed) keeps the model already
+/// recorded. Selecting any other model clears the record: a restore that succeeded
+/// or a manual choice leaves nothing to go back to.
+pub fn select_model(settings: &mut AppSettings, model_id: &str) {
+    let old_model = std::mem::replace(&mut settings.selected_model, model_id.to_string());
+    if model_id != COHERE_NANO_MODEL_ID {
+        settings.model_before_cohere_nano = None;
+    } else if !old_model.is_empty() && old_model != COHERE_NANO_MODEL_ID {
+        settings.model_before_cohere_nano = Some(old_model);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -364,6 +378,68 @@ mod tests {
         .unwrap()
         .1;
         assert!(!on.restore_previous);
+    }
+
+    #[test]
+    fn reselecting_nano_after_a_failed_restore_still_goes_back_to_the_model_before_it() {
+        const PARAKEET: &str = "parakeet-tdt-0.6b-v3";
+        let mut s = get_default_settings();
+        s.cohere_nano_trial = true;
+        s.selected_model = PARAKEET.to_string();
+        let store = Store(std::sync::Mutex::new(s));
+        let select = |id: &str| {
+            let mut s = store.load();
+            select_model(&mut s, id);
+            store.save(s);
+        };
+        let trial = |enabled: bool| {
+            change_trial(&LoadingSlot::new(), &store, enabled, Duration::ZERO)
+                .unwrap()
+                .1
+        };
+
+        select(COHERE_NANO_MODEL_ID);
+        assert_eq!(
+            store.load().model_before_cohere_nano.as_deref(),
+            Some(PARAKEET)
+        );
+
+        // Trial off; restoring Parakeet fails, so the command writes nothing more.
+        assert!(trial(false).restore_previous);
+        assert_eq!(store.load().selected_model, "");
+
+        // Trial on again, Nano selected again from the empty selection.
+        trial(true);
+        select(COHERE_NANO_MODEL_ID);
+        assert_eq!(
+            store.load().model_before_cohere_nano.as_deref(),
+            Some(PARAKEET),
+            "the empty selection does not erase the model to go back to"
+        );
+
+        // The next switch-off goes back to Parakeet.
+        let change = trial(false);
+        assert!(change.restore_previous);
+        assert_eq!(change.previous.as_deref(), Some(PARAKEET));
+
+        // The record is cleared once a model other than Nano is selected: the
+        // restore that succeeds, or a manual choice.
+        select(PARAKEET);
+        assert_eq!(store.load().model_before_cohere_nano, None);
+        let mut manual = get_default_settings();
+        manual.selected_model = COHERE_NANO_MODEL_ID.to_string();
+        manual.model_before_cohere_nano = Some(PARAKEET.to_string());
+        select_model(&mut manual, "whisper-small");
+        assert_eq!(manual.model_before_cohere_nano, None, "no stale record");
+
+        // A non-empty model replaced by Nano is recorded; Nano over Nano keeps it.
+        let mut s = get_default_settings();
+        s.selected_model = "whisper-small".to_string();
+        s.model_before_cohere_nano = Some(PARAKEET.to_string());
+        select_model(&mut s, COHERE_NANO_MODEL_ID);
+        assert_eq!(s.model_before_cohere_nano.as_deref(), Some("whisper-small"));
+        select_model(&mut s, COHERE_NANO_MODEL_ID);
+        assert_eq!(s.model_before_cohere_nano.as_deref(), Some("whisper-small"));
     }
 
     #[test]

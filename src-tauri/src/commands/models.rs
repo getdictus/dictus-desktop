@@ -111,14 +111,12 @@ fn switch_active_model_with_slot(
     let settings = get_settings(app);
     let unload_timeout = settings.model_unload_timeout;
     let old_model = settings.selected_model.clone();
+    let old_record = settings.model_before_cohere_nano.clone();
 
     // Persist the new selection early so the frontend sees the correct model
     // when it reacts to events emitted by load_model.
     let mut settings = settings;
-    settings.selected_model = model_id.to_string();
-    if model_id == COHERE_NANO_MODEL_ID && old_model != COHERE_NANO_MODEL_ID {
-        settings.model_before_cohere_nano = Some(old_model.clone()).filter(|id| !id.is_empty());
-    }
+    nano_trial::select_model(&mut settings, model_id);
 
     // Reset language to auto if the new model doesn't support the currently selected language.
     // This prevents stale language settings from causing errors (e.g. Canary receiving zh-Hans)
@@ -164,6 +162,7 @@ fn switch_active_model_with_slot(
     if let Err(e) = transcription_manager.load_model(model_id) {
         let mut settings = get_settings(app);
         settings.selected_model = old_model;
+        settings.model_before_cohere_nano = old_record;
         write_settings(app, settings);
         return Err(e.to_string());
     }
