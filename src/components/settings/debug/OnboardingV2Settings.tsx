@@ -11,6 +11,9 @@ import { Button } from "../../ui/Button";
 import { SettingContainer } from "../../ui/SettingContainer";
 import { ToggleSwitch } from "../../ui/ToggleSwitch";
 
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 /**
  * The flag of the 5-step onboarding (#118), and a way to walk through it now:
  * the flag alone only matters on a first launch, which a tester with an
@@ -24,14 +27,38 @@ export const OnboardingV2Settings: React.FC = () => {
   const dialog = useRef<HTMLDivElement>(null);
 
   // The preview is modal: the settings under it leave the tab order and the
-  // accessibility tree, and focus goes back to Open when it closes.
+  // accessibility tree, Tab and Shift+Tab wrap around inside it, and focus
+  // goes back to Open when it closes.
   useEffect(() => {
     if (!previewing) return;
     const root = document.getElementById("root");
     root?.setAttribute("inert", "");
     root?.setAttribute("aria-hidden", "true");
     dialog.current?.focus();
+    const wrapTab = (e: KeyboardEvent) => {
+      const box = dialog.current;
+      if (e.key !== "Tab" || !box) return;
+      // Read on each press: the controls change with every onboarding step.
+      const controls = Array.from(
+        box.querySelectorAll<HTMLElement>(FOCUSABLE),
+      ).filter((el) => el.getClientRects().length > 0);
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      const active = document.activeElement;
+      const outside = active === box || !box.contains(active);
+      if (!first) {
+        e.preventDefault();
+      } else if (e.shiftKey && (outside || active === first)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (outside || active === last)) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", wrapTab);
     return () => {
+      document.removeEventListener("keydown", wrapTab);
       root?.removeAttribute("inert");
       root?.removeAttribute("aria-hidden");
       openButton.current?.querySelector("button")?.focus();
