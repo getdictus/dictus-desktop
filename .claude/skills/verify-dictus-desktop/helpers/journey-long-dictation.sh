@@ -15,6 +15,9 @@ source "$(dirname "$0")/env.sh"
 model="${1:?usage: journey-long-dictation.sh <model-id> <clip-id>...}"
 shift
 [ $# -gt 0 ] || { echo "error: give at least one clip id" >&2; exit 1; }
+# The tail check needs a last clip whose words appear nowhere else: a repeated clip would let a
+# transcript that stops one copy early still match the last 15 words.
+[ "$(printf '%s\n' "$@" | sort | uniq -d)" = "" ] || { echo "error: each clip id may appear only once" >&2; exit 1; }
 run="$(resolve_run "")" || die "no run of this session"
 export DICTUS_VERIFY_RUN="$run" DISPLAY="$(ledger_get "$run" DISPLAY)"
 H="$DICTUS_HELPERS"

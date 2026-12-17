@@ -1111,6 +1111,12 @@ impl ModelManager {
             disarmed: false,
         };
 
+        // The trial switch may have been turned off between the catalogue check above and the
+        // registration of the cancel flag: it cancels only downloads registered when it runs.
+        if self.get_model_info(model_id).is_none() {
+            return Err(anyhow::anyhow!("Model no longer listed: {}", model_id));
+        }
+
         // Create HTTP client with range request for resuming
         let client = reqwest::Client::new();
         let mut request = client.get(&url);
@@ -1503,6 +1509,11 @@ impl ModelManager {
                 ))
             }
         }
+    }
+
+    /// True while a download of this model has registered its cancel flag.
+    pub fn has_active_download(&self, model_id: &str) -> bool {
+        self.cancel_flags.lock().unwrap().contains_key(model_id)
     }
 
     pub fn cancel_download(&self, model_id: &str) -> Result<()> {

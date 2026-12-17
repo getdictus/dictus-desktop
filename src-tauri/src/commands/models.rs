@@ -177,9 +177,6 @@ pub async fn change_cohere_nano_trial_setting(
     enabled: bool,
 ) -> Result<(), String> {
     let model_manager = app_handle.state::<Arc<ModelManager>>();
-    let nano_downloading = model_manager
-        .get_model_info(COHERE_NANO_MODEL_ID)
-        .is_some_and(|m| m.is_downloading);
 
     let mut settings = get_settings(&app_handle);
     settings.cohere_nano_trial = enabled;
@@ -192,7 +189,9 @@ pub async fn change_cohere_nano_trial_setting(
     }
     write_settings(&app_handle, settings);
 
-    if nano_downloading && !enabled {
+    // Checked after the setting is written: a Nano download that registers later sees Nano
+    // unlisted and stops by itself (download_model re-checks the catalogue).
+    if !enabled && model_manager.has_active_download(COHERE_NANO_MODEL_ID) {
         let _ = model_manager.cancel_download(COHERE_NANO_MODEL_ID);
     }
     if nano_was_active && !enabled {

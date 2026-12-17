@@ -7,7 +7,7 @@
 //! Prints lengths and scores only, never transcript text: the clip may come
 //! from the private test-voices corpus.
 //!
-//! Run: `cargo run --example ggml_coexist -- <whisper.bin> <nano.gguf> <clip.wav> [lang]`
+//! Run: `cargo run --features ggml-probe --example ggml_coexist -- <whisper.bin> <nano.gguf> <clip.wav> [lang]`
 //! The clip must be 16 kHz mono WAV.
 
 use std::collections::HashSet;
