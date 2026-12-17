@@ -46,6 +46,7 @@ enum LoadedEngine {
     GigaAM(GigaAMModel),
     Canary(CanaryModel),
     Cohere(CohereModel),
+    CohereNano(transcribe_cpp::Session),
 }
 
 /// RAII guard that clears the `is_loading` flag and notifies waiters on drop.
@@ -378,6 +379,19 @@ impl TranscriptionManager {
                 })?;
                 LoadedEngine::Cohere(engine)
             }
+            EngineType::CohereNano => {
+                static NATIVE_LOGS: std::sync::Once = std::sync::Once::new();
+                NATIVE_LOGS.call_once(transcribe_cpp::init_logging);
+                let session = transcribe_cpp::Model::load(&model_path)
+                    .and_then(|model| model.session())
+                    .map_err(|e| {
+                        let error_msg =
+                            format!("Failed to load Cohere Nano model {}: {}", model_id, e);
+                        emit_loading_failed(&error_msg);
+                        anyhow::anyhow!(error_msg)
+                    })?;
+                LoadedEngine::CohereNano(session)
+            }
         };
 
         // Update the current engine and model ID
@@ -655,7 +669,7 @@ impl LoadedEngine {
     /// degrades at 60 s; streaming Moonshine and Canary silently stop decoding part way
     /// through a 73 s English recording (about half of its 248 words). SenseVoice
     /// handles it whole and Whisper windows internally; GigaAM and Cohere were not
-    /// measured.
+    /// measured. Cohere Nano splits audio past 35 s itself, at quiet points.
     fn max_window_secs(&self) -> Option<f32> {
         match self {
             LoadedEngine::Parakeet(_) => Some(6.0),
@@ -801,6 +815,27 @@ fn transcribe_once(
             cohere_engine
                 .transcribe(audio, &options)
                 .map_err(|e| anyhow::anyhow!("Cohere transcription failed: {}", e))
+        }
+        LoadedEngine::CohereNano(session) => {
+            let language = match validated_language {
+                "auto" => None,
+                "zh-Hans" | "zh-Hant" => Some("zh".to_string()),
+                other => Some(other.to_string()),
+            };
+            let options = transcribe_cpp::RunOptions {
+                language,
+                ..Default::default()
+            };
+            let transcript = session
+                .run(audio, &options)
+                .map_err(|e| anyhow::anyhow!("Cohere Nano transcription failed: {}", e))?;
+            if session.was_truncated() {
+                warn!("Cohere Nano truncated its output (decode budget reached)");
+            }
+            Ok(transcribe_rs::TranscriptionResult {
+                text: transcript.text,
+                segments: None,
+            })
         }
     }
 }

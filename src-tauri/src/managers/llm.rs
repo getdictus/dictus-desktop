@@ -216,7 +216,7 @@ impl LlmManager {
                         .and_then(|n| n.to_str())
                         .unwrap_or("")
                         .to_string();
-                    if !catalogue_filenames.contains(&filename) {
+                    if is_custom_llm_file(&filename, &catalogue_filenames) {
                         // Custom model
                         let id = format!("custom_{}", filename);
                         available_models.insert(
@@ -1000,11 +1000,34 @@ pub fn should_unload(idle_ms: u64, limit_seconds: u64) -> bool {
 
 // ── Unit Tests ────────────────────────────────────────────────────────────────
 
+/// A `.gguf` in the models folder that is neither a catalogue LLM nor the
+/// Cohere Nano transcription model, which shares the folder and the format.
+fn is_custom_llm_file(
+    filename: &str,
+    catalogue_filenames: &std::collections::HashSet<String>,
+) -> bool {
+    !catalogue_filenames.contains(filename)
+        && filename != crate::managers::model::COHERE_NANO_FILENAME
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Write;
     use tempfile::TempDir;
+
+    #[test]
+    fn cohere_nano_gguf_is_not_listed_as_a_custom_llm() {
+        let catalogue: std::collections::HashSet<String> = LlmManager::catalogue()
+            .iter()
+            .map(|m| m.filename.clone())
+            .collect();
+        assert!(!is_custom_llm_file(
+            crate::managers::model::COHERE_NANO_FILENAME,
+            &catalogue
+        ));
+        assert!(is_custom_llm_file("my-own-model.gguf", &catalogue));
+    }
 
     // ── Task 1 tests: catalogue + settings serde ──────────────────────────────
 

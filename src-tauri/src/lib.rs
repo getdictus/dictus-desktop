@@ -567,6 +567,7 @@ pub fn run(cli_args: CliArgs) {
             commands::initialize_shortcuts,
             commands::simulate_updater_restart,
             commands::models::get_available_models,
+            commands::models::change_cohere_nano_trial_setting,
             commands::models::get_model_info,
             commands::models::download_model,
             commands::models::delete_model,

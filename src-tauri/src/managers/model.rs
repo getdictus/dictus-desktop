@@ -1,4 +1,4 @@
-use crate::settings::{get_settings, write_settings};
+use crate::settings::{get_settings, write_settings, AppSettings};
 use anyhow::Result;
 use flate2::read::GzDecoder;
 use futures_util::StreamExt;
@@ -27,6 +27,65 @@ pub enum EngineType {
     GigaAM,
     Canary,
     Cohere,
+    /// Cohere Transcribe 2 Nano, run by transcribe.cpp (cohere_v2 GGUF).
+    CohereNano,
+}
+
+/// Cohere Transcribe 2 Nano (#43). Listed only while the Debug switch
+/// `cohere_nano_trial` is on.
+pub const COHERE_NANO_MODEL_ID: &str = "cohere-transcribe-2-nano";
+pub const COHERE_NANO_FILENAME: &str = "cohere-transcribe-2.0-nano-Q8_0.gguf";
+
+fn cohere_nano_model_info() -> ModelInfo {
+    ModelInfo {
+        id: "cohere-transcribe-2-nano".to_string(),
+        name: "Cohere Nano (trial)".to_string(),
+        description: "Trial. Small multilingual Cohere model, 14 languages.".to_string(),
+        filename: "cohere-transcribe-2.0-nano-Q8_0.gguf".to_string(),
+        // Pinned to a Hugging Face revision so the SHA256 below cannot drift.
+        url: Some("https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/e964315c3683c5c767418452ccce0819f455ac11/cohere-transcribe-2.0-nano-Q8_0.gguf".to_string()),
+        sha256: Some(
+            "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89".to_string(),
+        ),
+        size_mb: 503,
+        is_downloaded: false,
+        is_downloading: false,
+        partial_size: 0,
+        is_directory: false,
+        engine_type: EngineType::CohereNano,
+        accuracy_score: 0.85,
+        speed_score: 0.70,
+        supports_translation: false,
+        is_recommended: false,
+        supported_languages: [
+            "ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh",
+            "zh-Hans", "zh-Hant",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect(),
+        supports_language_selection: true,
+        is_custom: false,
+    }
+}
+
+/// Whether a catalogue model is listed for these settings. Off, the Nano trial
+/// leaves no trace: not listed, not selectable, not loadable.
+fn is_listed(model_id: &str, settings: &AppSettings) -> bool {
+    model_id != COHERE_NANO_MODEL_ID || settings.cohere_nano_trial
+}
+
+/// The model to select when the selection has to change on its own: the one
+/// the user had before (`previous`) if it is still listed and downloaded,
+/// otherwise the first downloaded model by name.
+pub fn fallback_model(listed: &[ModelInfo], previous: Option<&str>) -> Option<String> {
+    let downloaded = |id: &str| listed.iter().any(|m| m.id == id && m.is_downloaded);
+    if let Some(id) = previous.filter(|id| downloaded(id)) {
+        return Some(id.to_string());
+    }
+    let mut candidates: Vec<&ModelInfo> = listed.iter().filter(|m| m.is_downloaded).collect();
+    candidates.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
+    candidates.first().map(|m| m.id.clone())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -610,6 +669,8 @@ impl ModelManager {
             },
         );
 
+        available_models.insert(COHERE_NANO_MODEL_ID.to_string(), cohere_nano_model_info());
+
         // Auto-discover custom Whisper models (.bin files) in the models directory
         if let Err(e) = Self::discover_custom_whisper_models(&models_dir, &mut available_models) {
             warn!("Failed to discover custom models: {}", e);
@@ -639,11 +700,19 @@ impl ModelManager {
     }
 
     pub fn get_available_models(&self) -> Vec<ModelInfo> {
+        let settings = get_settings(&self.app_handle);
         let models = self.available_models.lock().unwrap();
-        models.values().cloned().collect()
+        models
+            .values()
+            .filter(|m| is_listed(&m.id, &settings))
+            .cloned()
+            .collect()
     }
 
     pub fn get_model_info(&self, model_id: &str) -> Option<ModelInfo> {
+        if !is_listed(model_id, &get_settings(&self.app_handle)) {
+            return None;
+        }
         let models = self.available_models.lock().unwrap();
         models.get(model_id).cloned()
     }
@@ -778,7 +847,8 @@ impl ModelManager {
         // in available_models (e.g. deleted custom model file)
         if !settings.selected_model.is_empty() {
             let models = self.available_models.lock().unwrap();
-            let exists = models.contains_key(&settings.selected_model);
+            let exists = models.contains_key(&settings.selected_model)
+                && is_listed(&settings.selected_model, &settings);
             drop(models);
 
             if !exists {
@@ -791,22 +861,21 @@ impl ModelManager {
             }
         }
 
-        // If no model is selected, pick the first downloaded one
+        // If no model is selected, pick the one the user had before the Nano
+        // trial, else the first downloaded one
         if settings.selected_model.is_empty() {
-            // Find the first available (downloaded) model
-            let models = self.available_models.lock().unwrap();
-            if let Some(available_model) = models.values().find(|model| model.is_downloaded) {
-                info!(
-                    "Auto-selecting model: {} ({})",
-                    available_model.id, available_model.name
-                );
+            let previous = settings.model_before_cohere_nano.clone();
+            if let Some(model_id) =
+                fallback_model(&self.get_available_models(), previous.as_deref())
+            {
+                info!("Auto-selecting model: {}", model_id);
 
-                // Update settings with the selected model
                 let mut updated_settings = settings;
-                updated_settings.selected_model = available_model.id.clone();
+                updated_settings.selected_model = model_id.clone();
+                updated_settings.model_before_cohere_nano = None;
                 write_settings(&self.app_handle, updated_settings);
 
-                info!("Successfully auto-selected model: {}", available_model.id);
+                info!("Successfully auto-selected model: {}", model_id);
             }
         }
 
@@ -985,10 +1054,7 @@ impl ModelManager {
     }
 
     pub async fn download_model(&self, model_id: &str) -> Result<()> {
-        let model_info = {
-            let models = self.available_models.lock().unwrap();
-            models.get(model_id).cloned()
-        };
+        let model_info = self.get_model_info(model_id);
 
         let model_info =
             model_info.ok_or_else(|| anyhow::anyhow!("Model not found: {}", model_id))?;
@@ -1477,6 +1543,118 @@ mod tests {
     use super::*;
     use std::io::Write;
     use tempfile::TempDir;
+
+    fn model(id: &str, name: &str, downloaded: bool) -> ModelInfo {
+        ModelInfo {
+            id: id.to_string(),
+            name: name.to_string(),
+            is_downloaded: downloaded,
+            ..cohere_nano_model_info()
+        }
+    }
+
+    fn trial(on: bool) -> AppSettings {
+        AppSettings {
+            cohere_nano_trial: on,
+            ..crate::settings::get_default_settings()
+        }
+    }
+
+    #[test]
+    fn cohere_nano_is_listed_only_while_the_trial_switch_is_on() {
+        assert!(!is_listed(COHERE_NANO_MODEL_ID, &trial(false)));
+        assert!(is_listed(COHERE_NANO_MODEL_ID, &trial(true)));
+        for other in ["parakeet-tdt-0.6b-v3", "cohere-int8", "small", "my-custom"] {
+            assert!(
+                is_listed(other, &trial(false)),
+                "{other} hidden with the switch off"
+            );
+            assert!(
+                is_listed(other, &trial(true)),
+                "{other} hidden with the switch on"
+            );
+        }
+    }
+
+    #[test]
+    fn the_trial_switch_is_off_by_default() {
+        assert!(!crate::settings::get_default_settings().cohere_nano_trial);
+        let parsed: AppSettings = serde_json::from_value(serde_json::json!({
+            "bindings": {}, "push_to_talk": false, "audio_feedback": false
+        }))
+        .unwrap();
+        assert!(!parsed.cohere_nano_trial);
+        assert_eq!(parsed.model_before_cohere_nano, None);
+    }
+
+    #[test]
+    fn cohere_nano_catalogue_entry_is_pinned_and_verified() {
+        let nano = cohere_nano_model_info();
+        let url = nano.url.unwrap();
+        assert!(url.starts_with(
+            "https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/"
+        ));
+        let revision = url.split('/').nth(6).unwrap();
+        assert_eq!(revision.len(), 40, "revision must be a full commit hash");
+        assert!(url.ends_with(&format!("/{COHERE_NANO_FILENAME}")));
+        let sha = nano.sha256.unwrap();
+        assert_eq!(sha.len(), 64);
+        assert!(sha.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(nano.id, COHERE_NANO_MODEL_ID);
+        assert_eq!(nano.filename, COHERE_NANO_FILENAME);
+        assert!(!nano.is_directory);
+        assert!(!nano.is_recommended);
+        assert!(!nano.supports_translation);
+        assert!(matches!(nano.engine_type, EngineType::CohereNano));
+        assert!(nano.supported_languages.iter().any(|l| l == "fr"));
+        assert!(nano.supported_languages.iter().any(|l| l == "en"));
+    }
+
+    #[test]
+    fn fallback_returns_to_the_previous_model_when_it_is_still_downloaded() {
+        let listed = [
+            model("a-model", "A model", true),
+            model("parakeet", "Parakeet", true),
+        ];
+        assert_eq!(
+            fallback_model(&listed, Some("parakeet")),
+            Some("parakeet".to_string())
+        );
+    }
+
+    #[test]
+    fn fallback_picks_the_first_downloaded_model_by_name_otherwise() {
+        let listed = [
+            model("z", "Zeta", true),
+            model("gone", "Alpha", false),
+            model("b", "Beta", true),
+        ];
+        assert_eq!(fallback_model(&listed, Some("gone")), Some("b".to_string()));
+        assert_eq!(
+            fallback_model(&listed, Some("unknown")),
+            Some("b".to_string())
+        );
+        assert_eq!(fallback_model(&listed, None), Some("b".to_string()));
+        assert_eq!(fallback_model(&[model("x", "X", false)], None), None);
+    }
+
+    #[test]
+    fn fallback_never_returns_a_model_that_is_not_listed() {
+        let settings = trial(false);
+        let all = [
+            model(COHERE_NANO_MODEL_ID, "A first by name", true),
+            model("parakeet", "Parakeet", true),
+        ];
+        let listed: Vec<ModelInfo> = all
+            .iter()
+            .filter(|m| is_listed(&m.id, &settings))
+            .cloned()
+            .collect();
+        assert_eq!(
+            fallback_model(&listed, Some(COHERE_NANO_MODEL_ID)),
+            Some("parakeet".to_string())
+        );
+    }
 
     #[test]
     fn test_discover_custom_whisper_models() {

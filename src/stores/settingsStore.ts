@@ -138,6 +138,8 @@ const settingUpdaters: {
   log_level: (value) => commands.setLogLevel(value as any),
   log_transcripts: (value) =>
     commands.changeLogTranscriptsSetting(value as boolean),
+  cohere_nano_trial: (value) =>
+    commands.changeCohereNanoTrialSetting(value as boolean),
   app_language: (value) => commands.changeAppLanguageSetting(value as string),
   enable_cloud_providers: (value) =>
     commands.changeEnableCloudProvidersSetting(value as boolean),

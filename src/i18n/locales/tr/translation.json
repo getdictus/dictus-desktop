@@ -149,6 +149,10 @@
       "cohere-int8": {
         "name": "Cohere",
         "description": "Büyük, daha yavaş, ancak çok doğru çok dilli bir model."
+      },
+      "cohere-transcribe-2-nano": {
+        "name": "Cohere Nano (deneme)",
+        "description": "Deneme. Cohere'in küçük çok dilli modeli, 14 dil."
       }
     },
     "errors": {
@@ -585,6 +589,10 @@
       "logTranscripts": {
         "label": "Dökümleri günlüğe yaz",
         "description": "Dikte edilen metni Debug günlük düzeyinde günlük dosyasına yazar. Varsayılan olarak kapalıdır: yalnızca bir dökümde hata ayıklamak için açın, sonra yeniden kapatın."
+      },
+      "cohereNanoTrial": {
+        "label": "Cohere Nano denemesi",
+        "description": "Denemek için Cohere Nano modelini model listesinde gösterir. Kapatıldığında yeniden gizlenir ve önceki modelinize geri dönülür."
       },
       "updateChecks": {
         "label": "Güncellemeleri Kontrol Et",

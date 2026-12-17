@@ -149,6 +149,10 @@
       "cohere-int8": {
         "name": "Cohere",
         "description": "En stor, långsammare, men mycket noggrann flerspråkig modell."
+      },
+      "cohere-transcribe-2-nano": {
+        "name": "Cohere Nano (test)",
+        "description": "Test. Liten flerspråkig modell från Cohere, 14 språk."
       }
     },
     "errors": {
@@ -585,6 +589,10 @@
       "logTranscripts": {
         "label": "Logga transkriptioner",
         "description": "Skriver den dikterade texten till loggfilen på loggnivån Debug. Av som standard: slå på bara för att felsöka en transkribering och sedan av igen."
+      },
+      "cohereNanoTrial": {
+        "label": "Test av Cohere Nano",
+        "description": "Visar modellen Cohere Nano i modellistan så att du kan testa den. När du stänger av den döljs den igen och appen går tillbaka till din tidigare modell."
       },
       "updateChecks": {
         "label": "Sök efter uppdateringar",

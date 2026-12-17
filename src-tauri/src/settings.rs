@@ -381,6 +381,12 @@ pub struct AppSettings {
     pub log_level: LogLevel,
     #[serde(default)]
     pub log_transcripts: bool,
+    /// Debug switch for the Cohere Transcribe 2 Nano trial (#43). Off, Nano is not listed.
+    #[serde(default)]
+    pub cohere_nano_trial: bool,
+    /// The model selected before Nano, restored when the trial switch goes off.
+    #[serde(default)]
+    pub model_before_cohere_nano: Option<String>,
     #[serde(default)]
     pub custom_words: Vec<String>,
     #[serde(default)]
@@ -997,6 +1003,8 @@ pub fn get_default_settings() -> AppSettings {
         debug_mode: false,
         log_level: default_log_level(),
         log_transcripts: false,
+        cohere_nano_trial: false,
+        model_before_cohere_nano: None,
         custom_words: Vec::new(),
         model_unload_timeout: ModelUnloadTimeout::default(),
         word_correction_threshold: default_word_correction_threshold(),

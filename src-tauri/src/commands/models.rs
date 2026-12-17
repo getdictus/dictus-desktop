@@ -1,4 +1,4 @@
-use crate::managers::model::{ModelInfo, ModelManager};
+use crate::managers::model::{fallback_model, ModelInfo, ModelManager, COHERE_NANO_MODEL_ID};
 use crate::managers::transcription::{ModelStateEvent, TranscriptionManager};
 use crate::settings::{get_settings, write_settings, ModelUnloadTimeout};
 use std::sync::Arc;
@@ -102,6 +102,9 @@ pub fn switch_active_model(app: &AppHandle, model_id: &str) -> Result<(), String
     // when it reacts to events emitted by load_model.
     let mut settings = settings;
     settings.selected_model = model_id.to_string();
+    if model_id == COHERE_NANO_MODEL_ID && old_model != COHERE_NANO_MODEL_ID {
+        settings.model_before_cohere_nano = Some(old_model.clone()).filter(|id| !id.is_empty());
+    }
 
     // Reset language to auto if the new model doesn't support the currently selected language.
     // This prevents stale language settings from causing errors (e.g. Canary receiving zh-Hans)
@@ -163,6 +166,59 @@ pub async fn set_active_model(
     model_id: String,
 ) -> Result<(), String> {
     switch_active_model(&app_handle, &model_id)
+}
+
+/// The Debug switch for the Cohere Nano trial. Turning it off while Nano is the
+/// active model unloads Nano and goes back to the model selected before it.
+#[tauri::command]
+#[specta::specta]
+pub async fn change_cohere_nano_trial_setting(
+    app_handle: AppHandle,
+    enabled: bool,
+) -> Result<(), String> {
+    let model_manager = app_handle.state::<Arc<ModelManager>>();
+    let nano_downloading = model_manager
+        .get_model_info(COHERE_NANO_MODEL_ID)
+        .is_some_and(|m| m.is_downloading);
+
+    let mut settings = get_settings(&app_handle);
+    settings.cohere_nano_trial = enabled;
+    let nano_was_active = settings.selected_model == COHERE_NANO_MODEL_ID;
+    let previous = settings.model_before_cohere_nano.take();
+    if nano_was_active && !enabled {
+        settings.selected_model = String::new();
+    } else {
+        settings.model_before_cohere_nano = previous.clone();
+    }
+    write_settings(&app_handle, settings);
+
+    if nano_downloading && !enabled {
+        let _ = model_manager.cancel_download(COHERE_NANO_MODEL_ID);
+    }
+    if nano_was_active && !enabled {
+        let transcription_manager = app_handle.state::<Arc<TranscriptionManager>>();
+        if let Err(e) = transcription_manager.unload_model() {
+            log::warn!("Failed to unload Cohere Nano: {}", e);
+        }
+        let fallback = fallback_model(&model_manager.get_available_models(), previous.as_deref());
+        log::info!("Cohere Nano trial off, back to model {:?}", fallback);
+        if let Some(model_id) = fallback {
+            if let Err(e) = switch_active_model(&app_handle, &model_id) {
+                log::warn!("Failed to switch back to {}: {}", model_id, e);
+            }
+        }
+    }
+
+    let _ = app_handle.emit(
+        "model-state-changed",
+        ModelStateEvent {
+            event_type: "catalogue_changed".to_string(),
+            model_id: None,
+            model_name: None,
+            error: None,
+        },
+    );
+    Ok(())
 }
 
 #[tauri::command]

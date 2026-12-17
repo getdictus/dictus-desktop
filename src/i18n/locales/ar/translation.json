@@ -149,6 +149,10 @@
       "cohere-int8": {
         "name": "Cohere",
         "description": "نموذج كبير وأبطأ، لكنه دقيق جداً ومتعدد اللغات."
+      },
+      "cohere-transcribe-2-nano": {
+        "name": "Cohere Nano (تجربة)",
+        "description": "تجربة. نموذج صغير متعدد اللغات من Cohere، 14 لغة."
       }
     },
     "errors": {
@@ -563,6 +567,10 @@
       "logTranscripts": {
         "label": "تسجيل النصوص المفرّغة",
         "description": "يكتب النص المُملى في ملف السجل بمستوى Debug. معطّل افتراضيًا: فعّله فقط لتصحيح تفريغ نصي ثم عطّله مجددًا."
+      },
+      "cohereNanoTrial": {
+        "label": "تجربة Cohere Nano",
+        "description": "يعرض نموذج Cohere Nano في قائمة النماذج لتجربته. عند إيقافه يُخفى مجددًا ويعود التطبيق إلى نموذجك السابق."
       },
       "updateChecks": {
         "label": "التحقق من وجود تحديثات",

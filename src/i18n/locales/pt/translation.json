@@ -149,6 +149,10 @@
       "cohere-int8": {
         "name": "Cohere",
         "description": "Um modelo grande, mais lento, mas muito preciso e multilíngue."
+      },
+      "cohere-transcribe-2-nano": {
+        "name": "Cohere Nano (teste)",
+        "description": "Teste. Modelo multilíngue pequeno da Cohere, 14 idiomas."
       }
     },
     "errors": {
@@ -585,6 +589,10 @@
       "logTranscripts": {
         "label": "Registar transcrições",
         "description": "Escreve o texto ditado no ficheiro de registo no nível Debug. Desativado por predefinição: ative-o apenas para depurar uma transcrição e depois desative-o."
+      },
+      "cohereNanoTrial": {
+        "label": "Teste do Cohere Nano",
+        "description": "Mostra o modelo Cohere Nano na lista de modelos, para testá-lo. Ao desativar, ele é ocultado e o app volta ao seu modelo anterior."
       },
       "updateChecks": {
         "label": "Verificar Atualizações",

@@ -149,6 +149,10 @@
       "cohere-int8": {
         "name": "Cohere",
         "description": "大型模型，速度較慢，但多語言辨識非常準確。"
+      },
+      "cohere-transcribe-2-nano": {
+        "name": "Cohere Nano（試用）",
+        "description": "試用。Cohere 的小型多語言模型，支援 14 種語言。"
       }
     },
     "errors": {
@@ -585,6 +589,10 @@
       "logTranscripts": {
         "label": "在日誌中記錄轉錄內容",
         "description": "以 Debug 日誌層級將聽寫文字寫入日誌檔。預設關閉：僅在除錯轉錄時開啟，之後請關閉。"
+      },
+      "cohereNanoTrial": {
+        "label": "試用 Cohere Nano",
+        "description": "在模型列表中顯示 Cohere Nano 模型以供試用。關閉後會再次隱藏，並切換回您先前的模型。"
       },
       "updateChecks": {
         "label": "檢查更新",

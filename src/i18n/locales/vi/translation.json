@@ -149,6 +149,10 @@
       "cohere-int8": {
         "name": "Cohere",
         "description": "Mô hình lớn, chậm hơn, nhưng rất chính xác và đa ngôn ngữ."
+      },
+      "cohere-transcribe-2-nano": {
+        "name": "Cohere Nano (dùng thử)",
+        "description": "Dùng thử. Mô hình đa ngôn ngữ nhỏ của Cohere, 14 ngôn ngữ."
       }
     },
     "errors": {
@@ -585,6 +589,10 @@
       "logTranscripts": {
         "label": "Ghi bản phiên âm vào nhật ký",
         "description": "Ghi văn bản đọc chính tả vào tệp nhật ký ở mức Debug. Tắt theo mặc định: chỉ bật khi gỡ lỗi phiên âm, sau đó tắt lại."
+      },
+      "cohereNanoTrial": {
+        "label": "Dùng thử Cohere Nano",
+        "description": "Hiển thị mô hình Cohere Nano trong danh sách mô hình để dùng thử. Khi tắt, mô hình bị ẩn và ứng dụng quay lại mô hình trước đó của bạn."
       },
       "updateChecks": {
         "label": "Kiểm tra cập nhật",
