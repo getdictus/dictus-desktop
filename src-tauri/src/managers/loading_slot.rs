@@ -122,26 +122,34 @@ mod tests {
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::mpsc;
 
-        // Not needed: while the check runs, another caller is never refused, and the
-        // slot is free afterwards.
+        // Not needed: the check runs under the slot's lock, so another caller waits
+        // for its answer instead of finding the slot marked busy, and the slot is
+        // free afterwards.
         let slot = LoadingSlot::new();
         let (checking_tx, checking_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
         let checker = {
             let slot = slot.clone();
             thread::spawn(move || {
                 slot.try_take_if(|| {
                     checking_tx.send(()).unwrap();
-                    thread::sleep(Duration::from_millis(100));
+                    release_rx.recv().unwrap();
                     false
                 })
                 .is_none()
             })
         };
         checking_rx.recv().unwrap();
-        let other = slot.try_take();
-        assert!(other.is_some(), "a switch during the check is not refused");
-        drop(other);
+        let locked_during_check = matches!(
+            slot.busy.try_lock(),
+            Err(std::sync::TryLockError::WouldBlock)
+        );
+        release_tx.send(()).unwrap();
         assert!(checker.join().unwrap(), "nothing taken when not needed");
+        assert!(
+            locked_during_check,
+            "the check runs under the slot's lock, not after marking it busy"
+        );
         assert!(
             slot.try_take().is_some(),
             "free after a check that needs nothing"
