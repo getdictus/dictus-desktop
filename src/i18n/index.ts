@@ -15,12 +15,25 @@ const localeModules = import.meta.glob<{ default: Record<string, unknown> }>(
   { eager: true },
 );
 
+// Namespaces other than "translation" (one file per locale, e.g.
+// locales/fr/onboarding.json). A locale without the file falls back to English.
+const namespaceModules = import.meta.glob<{
+  default: Record<string, unknown>;
+}>("./locales/*/onboarding.json", { eager: true });
+
 // Build resources from discovered locale files
-const resources: Record<string, { translation: Record<string, unknown> }> = {};
+const resources: Record<string, Record<string, Record<string, unknown>>> = {};
 for (const [path, module] of Object.entries(localeModules)) {
   const langCode = path.match(/\.\/locales\/(.+)\/translation\.json/)?.[1];
   if (langCode) {
     resources[langCode] = { translation: module.default };
+  }
+}
+for (const [path, module] of Object.entries(namespaceModules)) {
+  const [, langCode, namespace] =
+    path.match(/\.\/locales\/(.+)\/(.+)\.json/) ?? [];
+  if (langCode && namespace && resources[langCode]) {
+    resources[langCode][namespace] = module.default;
   }
 }
 

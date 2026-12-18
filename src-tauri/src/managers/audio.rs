@@ -1,5 +1,6 @@
 use crate::audio_toolkit::{
-    list_input_devices, vad::SmoothedVad, AudioRecorder, InputMask, SileroVad, StopError,
+    list_input_devices, vad::SmoothedVad, AudioRecorder, CapturedAudio, InputMask, SileroVad,
+    StopError,
 };
 use crate::helpers::clamshell;
 use crate::settings::{get_settings, AppSettings};
@@ -442,11 +443,11 @@ impl AudioRecordingManager {
     /// Stops the recorder and returns its samples. On a stall (#27) the
     /// recorder is dropped and the stream marked closed, so the next recording
     /// opens a fresh one instead of reusing the dead stream.
-    fn stop_recorder(&self) -> Result<Vec<f32>, StopError> {
+    fn stop_recorder(&self) -> Result<CapturedAudio, StopError> {
         let mut recorder_opt = self.recorder.lock().unwrap();
         let Some(rec) = recorder_opt.as_ref() else {
             error!("Recorder not available");
-            return Ok(Vec::new());
+            return Ok(CapturedAudio::default());
         };
         let result = rec.stop();
         if let Err(e) = result {
@@ -463,7 +464,7 @@ impl AudioRecordingManager {
     /// Stops the recording for `binding_id`. `None` when that binding was not
     /// recording; `Some(Err)` when the audio stream stalled and nothing could
     /// be retrieved. Bounded: never waits on a dead stream (#27).
-    pub fn stop_recording(&self, binding_id: &str) -> Option<Result<Vec<f32>, StopError>> {
+    pub fn stop_recording(&self, binding_id: &str) -> Option<Result<CapturedAudio, StopError>> {
         let mut state = self.state.lock().unwrap();
 
         match *state {
@@ -496,21 +497,22 @@ impl AudioRecordingManager {
                     }
                 }
 
-                let samples = match result {
-                    Ok(samples) => samples,
+                let CapturedAudio { samples, stats } = match result {
+                    Ok(captured) => captured,
                     Err(e) => return Some(Err(e)),
                 };
 
                 // Pad if very short
                 let s_len = samples.len();
                 // debug!("Got {} samples", s_len);
-                if s_len < WHISPER_SAMPLE_RATE && s_len > 0 {
+                let samples = if s_len < WHISPER_SAMPLE_RATE && s_len > 0 {
                     let mut padded = samples;
                     padded.resize(WHISPER_SAMPLE_RATE * 5 / 4, 0.0);
-                    Some(Ok(padded))
+                    padded
                 } else {
-                    Some(Ok(samples))
-                }
+                    samples
+                };
+                Some(Ok(CapturedAudio { samples, stats }))
             }
             _ => None,
         }

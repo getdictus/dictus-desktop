@@ -13,13 +13,17 @@ type OverlayState =
   | "processing"
   | "post-process-unavailable"
   | "transcription-failed"
-  | "microphone-stalled";
+  | "microphone-stalled"
+  | "no-audio-captured"
+  | "no-speech-detected";
 
 // The error states render a static text pill instead of the bars.
 const ERROR_TEXT_KEYS: Partial<Record<OverlayState, string>> = {
   "post-process-unavailable": "overlay.postProcessUnavailable",
   "transcription-failed": "overlay.transcriptionFailed",
   "microphone-stalled": "overlay.microphoneStalled",
+  "no-audio-captured": "errors.noAudioCapturedTitle",
+  "no-speech-detected": "errors.noSpeechDetectedTitle",
 };
 
 // Cancel stays reachable until the text is pasted (#27): while recording, and
@@ -375,8 +379,11 @@ const RecordingOverlay: React.FC = () => {
   const errorTextKey = ERROR_TEXT_KEYS[state];
 
   return (
-    <div dir={direction} style={{ display: "flex", alignItems: "center" }}>
-      <div className={`recording-overlay ${isVisible ? "fade-in" : ""}`}>
+    <div
+      dir={direction}
+      className={`overlay-shell ${isVisible ? "fade-in" : ""}`}
+    >
+      <div className="recording-overlay">
         <div className="overlay-middle">
           {(state === "recording" ||
             state === "transcribing" ||
