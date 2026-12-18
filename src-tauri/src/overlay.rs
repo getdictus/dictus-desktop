@@ -383,6 +383,8 @@ pub enum OverlayError {
     PostProcessUnavailable,
     /// The engine returned an error; the recording is kept in History.
     TranscriptionFailed,
+    /// The microphone stopped delivering audio (#27); nothing was recorded.
+    MicrophoneStalled,
     /// The microphone delivered only silence for a held dictation (#8).
     NoAudioCaptured,
     /// The microphone delivered sound but no speech for a held dictation (#8).
@@ -394,6 +396,7 @@ impl OverlayError {
         match self {
             OverlayError::PostProcessUnavailable => "post-process-unavailable",
             OverlayError::TranscriptionFailed => "transcription-failed",
+            OverlayError::MicrophoneStalled => "microphone-stalled",
             OverlayError::NoAudioCaptured => "no-audio-captured",
             OverlayError::NoSpeechDetected => "no-speech-detected",
         }
@@ -503,6 +506,7 @@ mod tests {
         for error in [
             OverlayError::PostProcessUnavailable,
             OverlayError::TranscriptionFailed,
+            OverlayError::MicrophoneStalled,
             OverlayError::NoAudioCaptured,
             OverlayError::NoSpeechDetected,
         ] {

@@ -2,20 +2,25 @@
 # Tier 1: build the debug .deb (build.sh: the shared build lock for each compile only), then take the run
 # lock, extract the .deb, start it on a private Xvfb with a private D-Bus and an empty HOME/XDG tree.
 # The app phase never holds the shared build lock. Any failure runs cleanup.sh before exiting.
-#   launch.sh [--no-build] [--release] [--deb <file.deb>] [--model <id>] [--mic] [--wm <wm>] [--env K=V] [label]
+#   launch.sh [--no-build] [--release] [--deb <file.deb>] [--model <id>] [--mic [--sink]] [--wm <wm>] [--env K=V] [--strace <calls>] [label]
 #   --release     build (or with --no-build, reuse) the release .deb instead of the debug one
 #   --model <id>  put that catalogue model (from model-cache.sh) in the isolated data dir before the app starts
 #   --mic         private PipeWire with a virtual source in the scratch dir (mic.py), started before the app
+#   --sink        with --mic, also a null sink for the app's playback (recording sounds), each playback
+#                 stream linked to it as it appears (mic.py autolink)
 #   --wm <wm>     a real desktop on the Xvfb before the app: openbox (X11, server-side title bar) or
 #                 gnome-wayland (GNOME Shell nested as a Wayland compositor; the app runs as a Wayland client)
 #   --env K=V     add K=V to the app's environment (repeatable), e.g. GTK_CSD=1, DICTUS_DEV_NO_FOCUS=0
+#   --strace <calls>  start the app under `strace -f -s 0 -e trace=<calls>`, output in <run>/strace.txt; the ledger's
+#                 APP is then strace (the group Cleanup kills), APP_DICTUS its child dictus (what the checks and
+#                 READY use). ptrace_scope=1 forbids attaching to a running app
 #   DICTUS_APP_LANG=fr_FR.UTF-8 starts the app in another locale (default en_US.UTF-8)
 #   DICTUS_XVFB_SIZE=3840x2400 sets the Xvfb screen (default 1280x900); DICTUS_GDK_SCALE=2 renders the app at 2x
 # Last line on success: READY run=<dir> display=:<n> pid=<pid> window=<id> geometry=<WxH+X+Y>
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
 
-build=1 deb="" label="launch" model="" mic=0 profile=debug wm="" extra_env=()
+build=1 deb="" label="launch" model="" mic=0 sink=0 profile=debug wm="" extra_env=() strace_calls=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-build) build=0 ;;
@@ -23,8 +28,10 @@ while [ $# -gt 0 ]; do
     --deb) deb="$2"; build=0; shift ;;
     --model) model="$2"; shift ;;
     --mic) mic=1 ;;
+    --sink) sink=1 ;;
     --wm) wm="$2"; shift ;;
     --env) extra_env+=("$2"); shift ;;
+    --strace) strace_calls="$2"; shift ;;
     *) label="$1" ;;
   esac
   shift
@@ -91,7 +98,7 @@ fi
 
 if [ "$mic" = 1 ]; then
   mkfifo -m 600 "$scratch/mic.fifo"
-  python3 -I "$DICTUS_HELPERS/mic.py" "$scratch" conf > "$scratch/pipewire.conf"
+  python3 -I "$DICTUS_HELPERS/mic.py" "$scratch" conf $([ "$sink" = 1 ] && echo --sink) > "$scratch/pipewire.conf"
   setsid env -i PATH=/usr/bin:/bin HOME="$home" XDG_RUNTIME_DIR="$scratch/runtime" \
     pipewire -c "$scratch/pipewire.conf" < /dev/null > "$run/pipewire.log" 2>&1 &
   ledger_set "$run" PIPEWIRE "$(pid_ref $!)"
@@ -99,6 +106,11 @@ if [ "$mic" = 1 ]; then
   [ -S "$scratch/runtime/pipewire-0" ] || die "private pipewire did not start: see $run/pipewire.log"
   out="$(python3 -I "$DICTUS_HELPERS/mic.py" "$scratch" check)" || die "virtual mic check failed"
   ledger_set "$run" MIC 1
+  ledger_set "$run" SINK "$sink"
+  if [ "$sink" = 1 ]; then
+    setsid python3 -I "$DICTUS_HELPERS/mic.py" "$scratch" autolink < /dev/null > "$run/autolink.log" 2>&1 &
+    ledger_set "$run" AUTOLINK "$(pid_ref $!)"
+  fi
   report "$run" "$out"
 fi
 
@@ -178,21 +190,36 @@ case "$wm" in
 esac
 [ -n "$wm" ] && report "$run" "WM $wm $(ledger_get "$run" WM)"
 launched="$(date +%s)"
-setsid "${app_env[@]}" "$bin" < /dev/null > "$run/app.log" 2>&1 &
+wrap=()
+# -s 0 cuts string and buffer contents, but strace still prints paths in full and decodes structures:
+# the trace stays private evidence. Trace only what the check needs (e.g. tgkill,rt_sigaction).
+if [ -n "$strace_calls" ]; then
+  # Owner-only, created before strace opens it (strace -o keeps an existing file's mode). No global umask: the app would inherit it.
+  install -m 600 /dev/null "$run/strace.txt"
+  wrap=(strace -f -qq --seccomp-bpf -tt -s 0 -e "trace=$strace_calls" -o "$run/strace.txt")
+fi
+setsid "${app_env[@]}" "${wrap[@]}" "$bin" < /dev/null > "$run/app.log" 2>&1 &
 app=$!
 ledger_set "$run" APP "$(pid_ref "$app")"
+if [ -n "$strace_calls" ]; then
+  child=""
+  for _ in $(seq 50); do child="$(pgrep -P "$app" -x dictus || true)"; [ -n "$child" ] && break; sleep 0.2; done
+  [ -n "$child" ] || die "no dictus under strace after 10 s: see $run/app.log"
+  app="$child"
+fi
+ledger_set "$run" APP_DICTUS "$(pid_ref "$app")"
 report "$run" "LAUNCHED pid=$app display=:$n deb_sha=$(ledger_get "$run" DEB_SHA)"
 
 win="" finder=x.py
 [ "$wm" = gnome-wayland ] && finder=wm.py
 for _ in $(seq 90); do
-  ref_alive "$(ledger_get "$run" APP)" || die "dictus exited during startup: see $run/app.log"
+  ref_alive "$(app_ref "$run")" || die "dictus exited during startup: see $run/app.log"
   win="$(DISPLAY=":$n" DICTUS_VERIFY_RUN="$run" "$DICTUS_HELPERS/$finder" window 2>/dev/null | awk '{print $1}')" && [ -n "$win" ] && break
   sleep 1
 done
 [ -n "$win" ] || die "no Dictus window after 90 s: see $run/app.log"
 sleep 3
-ref_alive "$(ledger_get "$run" APP)" || die "dictus exited right after its window appeared: see $run/app.log"
+ref_alive "$(app_ref "$run")" || die "dictus exited right after its window appeared: see $run/app.log"
 report "$run" "WINDOW after $(($(date +%s) - launched))s"
 geo="$(DISPLAY=":$n" DICTUS_VERIFY_RUN="$run" "$DICTUS_HELPERS/$finder" window | awk '{print $2}')"
 DICTUS_VERIFY_RUN="$run" "$DICTUS_HELPERS/shot.sh" 00-launch > /dev/null

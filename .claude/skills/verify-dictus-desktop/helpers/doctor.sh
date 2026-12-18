@@ -51,7 +51,7 @@ fingerprint | while read -r a b; do
   [ "$a" = missing ] && echo "OK   real data: $b absent" || echo "OK   real data: ${a:0:16} $b"
 done
 others=""
-app_ref="$( [ -n "$run" ] && ledger_get "$run" APP)"
+app_ref="$( [ -n "$run" ] && app_ref "$run")"
 for p in $(pgrep -x dictus); do [ "$p" = "${app_ref%%:*}" ] || others="$others $p"; done
 [ -z "$others" ] && ok "no Dictus running outside this run" \
   || warn "a Dictus not started by this run is running (pid$others): it may legitimately change the real-data fingerprint"
