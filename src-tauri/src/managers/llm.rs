@@ -742,7 +742,7 @@ impl LlmManager {
             .ok_or_else(|| "Invalid file path".to_string())?
             .to_string();
         // The Cohere Nano transcription model lives under this name in the same folder.
-        if filename.eq_ignore_ascii_case(crate::managers::model::COHERE_NANO_FILENAME) {
+        if is_cohere_nano_file(&filename) {
             return Err("This file name is reserved for the Cohere Nano model".to_string());
         }
 
@@ -1004,14 +1004,20 @@ pub fn should_unload(idle_ms: u64, limit_seconds: u64) -> bool {
 
 // ── Unit Tests ────────────────────────────────────────────────────────────────
 
+/// Whether a file name is the Cohere Nano transcription model's, which shares the
+/// models folder and the GGUF format. Case is ignored: on macOS and Windows a case
+/// variant names the same file.
+fn is_cohere_nano_file(filename: &str) -> bool {
+    filename.eq_ignore_ascii_case(crate::managers::model::COHERE_NANO_FILENAME)
+}
+
 /// A `.gguf` in the models folder that is neither a catalogue LLM nor the
-/// Cohere Nano transcription model, which shares the folder and the format.
+/// Cohere Nano transcription model.
 fn is_custom_llm_file(
     filename: &str,
     catalogue_filenames: &std::collections::HashSet<String>,
 ) -> bool {
-    !catalogue_filenames.contains(filename)
-        && filename != crate::managers::model::COHERE_NANO_FILENAME
+    !catalogue_filenames.contains(filename) && !is_cohere_nano_file(filename)
 }
 
 #[cfg(test)]
@@ -1028,6 +1034,14 @@ mod tests {
             .collect();
         assert!(!is_custom_llm_file(
             crate::managers::model::COHERE_NANO_FILENAME,
+            &catalogue
+        ));
+        assert!(!is_custom_llm_file(
+            "COHERE-transcribe-2.0-nano-Q8_0.gguf",
+            &catalogue
+        ));
+        assert!(!is_custom_llm_file(
+            &crate::managers::model::COHERE_NANO_FILENAME.to_uppercase(),
             &catalogue
         ));
         assert!(is_custom_llm_file("my-own-model.gguf", &catalogue));
