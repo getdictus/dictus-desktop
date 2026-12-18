@@ -7,8 +7,6 @@
   padding: 10px 12px;
   background: #000000cc;
   border-radius: 42px;
-  opacity: 0;
-  transition: opacity 300ms ease-out;
   box-sizing: border-box;
 }
 
@@ -36,7 +34,15 @@
   flex-shrink: 0;
 }
 
-.recording-overlay.fade-in {
+/* The pill and the cancel circle fade in and out as one (#135). */
+.overlay-shell {
+  display: flex;
+  align-items: center;
+  opacity: 0;
+  transition: opacity 300ms ease-out;
+}
+
+.overlay-shell.fade-in {
   opacity: 1;
 }
 
@@ -113,8 +119,17 @@
   margin-left: 8px;
 }
 
+/* The circle is as tall as the window (84px): growing it on hover clips its
+   top and bottom (#134). Hover darkens it and enlarges the icon instead. */
+.cancel-pill svg {
+  transition: transform 100ms ease-out;
+}
+
 .cancel-pill:hover {
   background: #000000ee;
+}
+
+.cancel-pill:hover svg {
   transform: scale(1.08);
 }
 
