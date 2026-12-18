@@ -757,13 +757,18 @@ fn empty_recording_notice(cause: EmptyCapture) -> Option<(&'static str, OverlayE
 
 /// What a dictation tells the user when the engine hears no words in the audio
 /// the VAD kept. On a real microphone, a click, the start sound or room noise
-/// can pass the VAD, so the capture is not empty, yet nothing is pasted.
+/// can pass the VAD, so the capture is not empty, yet nothing is pasted. The
+/// user is told the same as for a capture the VAD emptied; a text the
+/// post-processing step dropped stays silent, as does an accidental tap.
 fn empty_transcription_notice(
     transcription: &str,
     cause: EmptyCapture,
 ) -> Option<(&'static str, OverlayError)> {
-    let _ = (transcription, cause);
-    None
+    if transcription.trim().is_empty() {
+        empty_recording_notice(cause)
+    } else {
+        None
+    }
 }
 
 /// Shared async transcription pipeline spawned by both `TranscribeAction::stop`
