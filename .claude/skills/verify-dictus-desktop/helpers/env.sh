@@ -54,6 +54,9 @@ resolve_run() {
 proc_start() { awk '{print $22}' "/proc/$1/stat" 2>/dev/null; }
 pid_ref() { echo "$1:$(proc_start "$1")"; }
 ref_alive() { local pid="${1%%:*}" st="${1##*:}"; [ -n "$pid" ] && [ "$(proc_start "$pid")" = "$st" ]; }
+# The run's dictus process. APP is the process-group leader that Cleanup kills: dictus itself, or strace
+# with `launch.sh --strace`, whose child dictus is then recorded as APP_DICTUS.
+app_ref() { local r; r="$(ledger_get "$1" APP_DICTUS)"; [ -n "$r" ] && echo "$r" || ledger_get "$1" APP; }
 
 # Run lock holder: `flock -o DICTUS_RUN_LOCK sh -c 'touch ready; exec sleep infinity'` in its own process
 # group. Holding the run lock = that group is alive; releasing = killing that group. Never touches other

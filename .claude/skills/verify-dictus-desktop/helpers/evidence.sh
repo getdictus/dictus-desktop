@@ -12,7 +12,7 @@ if [ "$(ledger_get "$run" TIER)" = tier1 ]; then
   data="$(run_data "$run")"
   {
     echo "# $name $(ts)"
-    echo "## app alive: $(ref_alive "$(ledger_get "$run" APP)" && echo yes || echo no)"
+    echo "## app alive: $(ref_alive "$(app_ref "$run")" && echo yes || echo no)"
     echo "## models"
     (cd "$data/models" 2>/dev/null && find . -maxdepth 2 \( -type f -o -type d \) -printf '%y %s %p\n' | sort) || echo "(no models dir)"
     echo "## settings"

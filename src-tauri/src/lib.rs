@@ -26,6 +26,8 @@ mod transcription_coordinator;
 mod tray;
 mod tray_i18n;
 mod utils;
+#[cfg(target_os = "linux")]
+pub mod webkit_gc_signal;
 
 pub use cli::CliArgs;
 #[cfg(debug_assertions)]
@@ -315,6 +317,8 @@ fn initialize_core_logic(app_handle: &AppHandle) {
     // after permissions are confirmed (on macOS) or after onboarding completes.
     // This matches the pattern used for Enigo initialization.
 
+    #[cfg(target_os = "linux")]
+    webkit_gc_signal::log_gc_signal();
     #[cfg(unix)]
     let signals = Signals::new([SIGUSR1, SIGUSR2]).unwrap();
     // Set up signal handlers for toggling transcription
