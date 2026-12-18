@@ -35,13 +35,20 @@ pub enum EngineType {
 /// `cohere_nano_trial` is on.
 pub const COHERE_NANO_MODEL_ID: &str = "cohere-transcribe-2-nano";
 pub const COHERE_NANO_FILENAME: &str = "cohere-transcribe-2.0-nano-Q8_0.gguf";
+/// Nano's own folder inside the models folder. The custom LLM import copies files
+/// to the top of the models folder under their bare name, so it can never write
+/// there, and deleting Nano never touches a custom GGUF.
+pub const COHERE_NANO_DIR: &str = "cohere-nano";
 
-fn cohere_nano_model_info() -> ModelInfo {
+pub(crate) fn cohere_nano_model_info() -> ModelInfo {
     ModelInfo {
         id: "cohere-transcribe-2-nano".to_string(),
         name: "Cohere Nano (trial)".to_string(),
         description: "Trial. Small multilingual Cohere model, 14 languages.".to_string(),
-        filename: "cohere-transcribe-2.0-nano-Q8_0.gguf".to_string(),
+        filename: Path::new(COHERE_NANO_DIR)
+            .join(COHERE_NANO_FILENAME)
+            .to_string_lossy()
+            .into_owned(),
         // Pinned to a Hugging Face revision so the SHA256 below cannot drift.
         url: Some("https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/e964315c3683c5c767418452ccce0819f455ac11/cohere-transcribe-2.0-nano-Q8_0.gguf".to_string()),
         sha256: Some(
@@ -690,6 +697,9 @@ impl ModelManager {
         // Migrate GigaAM from single-file to directory format
         manager.migrate_gigaam_to_directory()?;
 
+        // Move a Nano downloaded by an earlier build into its own folder
+        Self::migrate_cohere_nano_to_its_folder(&manager.models_dir);
+
         // Check which models are already downloaded
         manager.update_download_status()?;
 
@@ -1038,6 +1048,36 @@ impl ModelManager {
         }
     }
 
+    /// Earlier builds stored Nano at the top of the models folder, next to the
+    /// custom LLM GGUFs. Move it to its own folder only if it is the verified
+    /// file; anything else under that name stays where it is.
+    fn migrate_cohere_nano_to_its_folder(models_dir: &Path) {
+        let nano = cohere_nano_model_info();
+        let expected = nano.sha256.unwrap_or_default();
+        match Self::move_if_digest_matches(
+            &models_dir.join(COHERE_NANO_FILENAME),
+            &models_dir.join(&nano.filename),
+            &expected,
+        ) {
+            Ok(true) => info!("Moved Cohere Nano into its own folder"),
+            Ok(false) => {}
+            Err(e) => warn!("Could not move Cohere Nano into its own folder: {}", e),
+        }
+    }
+
+    /// Move `from` to `to` if `from` is a file whose SHA-256 is `expected` and `to`
+    /// does not exist yet. Returns whether it moved; nothing is ever deleted.
+    fn move_if_digest_matches(from: &Path, to: &Path, expected: &str) -> Result<bool> {
+        if !from.is_file() || to.exists() || Self::compute_sha256(from)? != expected {
+            return Ok(false);
+        }
+        if let Some(dir) = to.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        fs::rename(from, to)?;
+        Ok(true)
+    }
+
     /// Computes the SHA256 hex digest of a file, reading in 64KB chunks to handle large models.
     fn compute_sha256(path: &Path) -> Result<String> {
         let mut file = File::open(path)?;
@@ -1075,6 +1115,11 @@ impl ModelManager {
             }
             self.update_download_status()?;
             return Ok(());
+        }
+
+        // Nano downloads into its own folder
+        if let Some(dir) = partial_path.parent() {
+            fs::create_dir_all(dir)?;
         }
 
         // Check if we have a partial download to resume
@@ -1613,6 +1658,32 @@ mod tests {
     }
 
     #[test]
+    fn an_old_nano_file_moves_to_its_folder_only_when_its_digest_matches() {
+        const HELLO_WORLD_SHA256: &str =
+            "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9";
+        let dir = TempDir::new().unwrap();
+        let old = dir.path().join(COHERE_NANO_FILENAME);
+        let new = dir.path().join(COHERE_NANO_DIR).join(COHERE_NANO_FILENAME);
+
+        // Another file under that name: left in place, nothing created or deleted.
+        fs::write(&old, b"a custom model").unwrap();
+        assert!(!ModelManager::move_if_digest_matches(&old, &new, HELLO_WORLD_SHA256).unwrap());
+        assert_eq!(fs::read(&old).unwrap(), b"a custom model");
+        assert!(!new.exists());
+
+        // The verified file: moved into Nano's folder.
+        fs::write(&old, b"hello world").unwrap();
+        assert!(ModelManager::move_if_digest_matches(&old, &new, HELLO_WORLD_SHA256).unwrap());
+        assert!(!old.exists());
+        assert_eq!(fs::read(&new).unwrap(), b"hello world");
+
+        // Nano already in its folder: an old copy is not moved over it.
+        fs::write(&old, b"hello world").unwrap();
+        assert!(!ModelManager::move_if_digest_matches(&old, &new, HELLO_WORLD_SHA256).unwrap());
+        assert!(old.exists() && new.exists());
+    }
+
+    #[test]
     fn cohere_nano_catalogue_entry_is_pinned_and_verified() {
         let nano = cohere_nano_model_info();
         let url = nano.url.unwrap();
@@ -1626,7 +1697,10 @@ mod tests {
         assert_eq!(sha.len(), 64);
         assert!(sha.chars().all(|c| c.is_ascii_hexdigit()));
         assert_eq!(nano.id, COHERE_NANO_MODEL_ID);
-        assert_eq!(nano.filename, COHERE_NANO_FILENAME);
+        assert_eq!(
+            Path::new(&nano.filename),
+            Path::new(COHERE_NANO_DIR).join(COHERE_NANO_FILENAME)
+        );
         assert!(!nano.is_directory);
         assert!(!nano.is_recommended);
         assert!(!nano.supports_translation);
