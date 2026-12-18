@@ -13,6 +13,7 @@ mod input;
 mod llm_client;
 pub mod logging;
 mod managers;
+pub mod meeting;
 mod overlay;
 pub mod portable;
 #[cfg(target_os = "linux")]
@@ -20,10 +21,13 @@ mod primary_selection;
 mod settings;
 mod shortcut;
 mod signal_handle;
+mod spoken_punctuation;
 mod transcription_coordinator;
 mod tray;
 mod tray_i18n;
 mod utils;
+#[cfg(target_os = "linux")]
+pub mod webkit_gc_signal;
 
 pub use cli::CliArgs;
 #[cfg(debug_assertions)]
@@ -316,6 +320,8 @@ fn initialize_core_logic(app_handle: &AppHandle) {
     // after permissions are confirmed (on macOS) or after onboarding completes.
     // This matches the pattern used for Enigo initialization.
 
+    #[cfg(target_os = "linux")]
+    webkit_gc_signal::log_gc_signal();
     #[cfg(unix)]
     let signals = Signals::new([SIGUSR1, SIGUSR2]).unwrap();
     // Set up signal handlers for toggling transcription
@@ -615,6 +621,9 @@ pub fn run(cli_args: CliArgs) {
             commands::file_transcription::transcribe_audio_file,
             commands::file_transcription::cancel_file_transcription,
             helpers::clamshell::is_laptop,
+            meeting::commands::start_meeting_recording,
+            meeting::commands::stop_meeting_recording,
+            meeting::commands::meeting_recording_status,
         ])
         .events(collect_events![
             managers::history::HistoryUpdatePayload,
@@ -704,6 +713,7 @@ pub fn run(cli_args: CliArgs) {
             Some(vec![]),
         ))
         .manage(cli_args.clone())
+        .manage(meeting::MeetingRecorder::default())
         .setup(move |app| {
             specta_builder.mount_events(app);
 
@@ -825,6 +835,12 @@ pub fn run(cli_args: CliArgs) {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = &event {
                 show_main_window(app);
+            }
+            // Every quit path ends here: finalize a meeting recording's open files.
+            if let tauri::RunEvent::Exit = &event {
+                if let Some(recorder) = app.try_state::<meeting::MeetingRecorder>() {
+                    recorder.stop();
+                }
             }
             let _ = (app, event); // suppress unused warnings on non-macOS
         });

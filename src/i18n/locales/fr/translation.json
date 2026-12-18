@@ -664,6 +664,36 @@
         "title": "Simuler un redémarrage de mise à jour",
         "description": "Relance Dictus via la même API que tauri-plugin-updater utilise après l’application d’une mise à jour. Utilisez ceci pour valider SHUT-03 (redémarrage propre après mise à jour) sans publier une version de test temporaire.",
         "button": "Simuler le redémarrage"
+      },
+      "meeting": {
+        "flag": {
+          "label": "Enregistrement de réunion (expérimental)",
+          "description": "Enregistre une réunion en deux pistes : Moi (votre micro) et Les autres (le son joué par l'ordinateur). Désactivé par défaut. Les fichiers restent sur cet ordinateur."
+        },
+        "recorder": {
+          "title": "Enregistreur de réunion",
+          "description": "L'enregistrement ne démarre que si vous appuyez sur Démarrer. Il s'arrête avec Arrêter, en quittant cette page ou en désactivant l'interrupteur. Fermer la fenêtre ne fait que la masquer : l'enregistrement continue jusqu'à ce que vous l'arrêtiez ou quittiez Dictus."
+        },
+        "start": "Démarrer",
+        "stop": "Arrêter",
+        "recording": "Enregistrement",
+        "opening": "Ouverture du micro et du son de l'ordinateur. Si macOS demande une autorisation, répondez-y.",
+        "tracks": {
+          "me": "Moi",
+          "others": "Les autres"
+        },
+        "folder": "Dossier",
+        "last": "Dernier enregistrement : {{duration}}",
+        "lost": "{{ms}} ms perdues",
+        "streamErrors": "{{count}} erreurs de flux",
+        "errors": {
+          "alreadyRecording": "Une réunion est déjà en cours d'enregistrement.",
+          "lowDiskSpace": "Espace libre insuffisant : {{available}} Mo libres, au moins {{required}} Mo nécessaires.",
+          "noDevice": "Aucun appareil par défaut pour {{track}}.",
+          "openTimedOut": "L'ouverture de {{track}} n'a pas abouti en {{seconds}} s. macOS attend peut-être une autorisation : répondez à la demande, ou autorisez Dictus dans Réglages Système, Confidentialité et sécurité (Microphone, et Enregistrement de l'écran et de l'audio du système), puis recommencez.",
+          "openFailed": "Impossible d'ouvrir {{track}} : {{message}}",
+          "io": "Enregistrement impossible : {{message}}"
+        }
       }
     },
     "about": {

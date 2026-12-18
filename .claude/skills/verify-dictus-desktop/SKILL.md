@@ -50,6 +50,7 @@ $H/launch.sh --no-build --release  # the same from target/release (build.sh --re
 $H/launch.sh --deb <file.deb>      # a given .deb (e.g. a CI artifact)
 $H/launch.sh --model <id>          # seed a catalogue model from the shared cache before the app starts
 $H/launch.sh --mic                 # private PipeWire + virtual microphone in the scratch dir
+$H/launch.sh --strace tgkill        # the app under strace -f -s 0 (<run>/strace.txt, private: paths still print); ptrace_scope=1 forbids strace -p
 $H/run.sh dictation --no-build --sink -- --reps 5 --idle 20 short-fr   # 20 short dictations, sounds into a null sink, gap timings, then the idle check
 $H/run.sh onboarding [--no-build]  # Launch + Doctor + journey-onboarding.sh + Cleanup, in one process
 $H/run.sh dictation --no-build -- all-fr   # the same for journey-dictation.sh (adds its --model and --mic)

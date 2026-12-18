@@ -178,6 +178,34 @@ jobs:
           Write-Host "Verifying glslc..."
           & (Join-Path $binPath "glslc.exe") --version
 
+      # setup-vulkan-sdk runs `unzip -d DIR FILE` (for ninja-win.zip) on a cache
+      # miss, but the windows-11-arm image dropped unzip from Git Bash (20261207).
+      # Shim it with Windows' built-in bsdtar, which reads zip files.
+      - name: Provide unzip shim (Windows ARM64)
+        if: contains(inputs.platform, 'windows') && contains(inputs.target, 'aarch64')
+        shell: bash
+        run: |
+          if command -v unzip >/dev/null 2>&1; then
+            echo "unzip found at $(command -v unzip), no shim needed"
+            exit 0
+          fi
+          shim_dir="$RUNNER_TEMP/unzip-shim"
+          mkdir -p "$shim_dir"
+          cat > "$shim_dir/unzip" <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if [ "$#" -ne 3 ] || [ "$1" != "-d" ]; then
+            echo "unzip shim: only 'unzip -d DIR FILE' is supported, got: unzip $*" >&2
+            exit 2
+          fi
+          mkdir -p "$2"
+          echo "unzip shim: extracting $3 to $2"
+          /c/Windows/System32/tar.exe -xvf "$(cygpath -w "$3")" -C "$(cygpath -w "$2")"
+          EOF
+          chmod +x "$shim_dir/unzip"
+          cygpath -w "$shim_dir" >> "$GITHUB_PATH"
+          echo "unzip shim installed in $shim_dir"
+
       - name: Build Vulkan SDK headers and libs (Windows ARM64)
         if: contains(inputs.platform, 'windows') && contains(inputs.target, 'aarch64')
         uses: humbletim/setup-vulkan-sdk@v1.2.1
@@ -410,6 +438,82 @@ jobs:
               echo "OK: $libname"
             fi
           done
+
+      # The Tauri bundler (2.10) notarizes and staples the .app only; the DMG
+      # around it is codesigned but never submitted, so Gatekeeper rejects a
+      # downloaded DMG as "Unnotarized Developer ID" (#61). Notarize and staple
+      # the DMG itself here. Same credentials as the bundler uses for the .app:
+      # APPLE_ID + APPLE_PASSWORD (app-specific password) + APPLE_TEAM_ID.
+      # APPLE_ID_PASSWORD is the Tauri v1 name and is not read by notarytool.
+      - name: Notarize and staple DMG (macOS)
+        id: notarize-dmg
+        if: contains(inputs.platform, 'macos') && inputs.sign-binaries
+        shell: bash
+        timeout-minutes: 60
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          DMG_DIR: src-tauri/target/${{ inputs.target }}/${{ steps.build-profile.outputs.profile }}/bundle/dmg
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          dmgs=("$DMG_DIR"/*.dmg)
+          if [[ ${#dmgs[@]} -ne 1 ]]; then
+            echo "::error::Expected exactly one .dmg in $DMG_DIR, found ${#dmgs[@]}: ${dmgs[*]:-none}"
+            exit 1
+          fi
+          DMG="${dmgs[0]}"
+          echo "DMG: $DMG"
+
+          # notarytool may exit non-zero on a rejected submission; read the
+          # status from its JSON either way and decide on that.
+          set +e
+          RESULT=$(xcrun notarytool submit "$DMG" \
+            --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" \
+            --wait --timeout 50m --output-format json)
+          SUBMIT_RC=$?
+          set -e
+          echo "notarytool submit (exit $SUBMIT_RC): $RESULT"
+          SUBMISSION_ID=$(jq -r '.id // empty' <<<"$RESULT" 2>/dev/null || true)
+          STATUS=$(jq -r '.status // empty' <<<"$RESULT" 2>/dev/null || true)
+          echo "Submission id: ${SUBMISSION_ID:-unknown}, status: ${STATUS:-unknown}"
+          if [[ "$STATUS" != "Accepted" ]]; then
+            echo "::error::DMG notarization not accepted (status: ${STATUS:-unknown})"
+            if [[ -n "$SUBMISSION_ID" ]]; then
+              xcrun notarytool log "$SUBMISSION_ID" \
+                --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" || true
+            fi
+            exit 1
+          fi
+
+          xcrun stapler staple "$DMG"
+          xcrun stapler validate "$DMG"
+          # Fails (non-zero) unless Gatekeeper accepts the DMG as notarized.
+          spctl -a -vvv -t open --context context:primary-signature "$DMG"
+          echo "dmg=$DMG" >> "$GITHUB_OUTPUT"
+
+      # tauri-action already uploaded the unstapled DMG to the release; replace
+      # it with the stapled one, under the same asset name. DMGs have no .sig,
+      # so the updater (latest.json, .app.tar.gz) is not affected.
+      - name: Replace release DMG with the stapled one (macOS)
+        if: contains(inputs.platform, 'macos') && inputs.sign-binaries && inputs.release-id != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RELEASE_ID: ${{ inputs.release-id }}
+          DMG: ${{ steps.notarize-dmg.outputs.dmg }}
+        run: |
+          set -euo pipefail
+          NAME=$(basename "$DMG")
+          TAG=$(gh api "repos/$REPO/releases/$RELEASE_ID" --jq .tag_name)
+          if ! gh api "repos/$REPO/releases/$RELEASE_ID/assets" --paginate --jq '.[].name' | grep -Fxq "$NAME"; then
+            echo "::error::Release $TAG ($RELEASE_ID) has no asset named $NAME to replace"
+            exit 1
+          fi
+          gh release upload "$TAG" "$DMG" --clobber -R "$REPO"
+          echo "Replaced $NAME on release $TAG with the stapled DMG"
 
       - name: Upload artifacts (macOS)
         if: inputs.upload-artifacts && contains(inputs.platform, 'macos')
