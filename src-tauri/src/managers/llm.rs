@@ -216,7 +216,7 @@ impl LlmManager {
                         .and_then(|n| n.to_str())
                         .unwrap_or("")
                         .to_string();
-                    if !catalogue_filenames.contains(&filename) {
+                    if is_custom_llm_file(&filename, &catalogue_filenames) {
                         // Custom model
                         let id = format!("custom_{}", filename);
                         available_models.insert(
@@ -734,18 +734,7 @@ impl LlmManager {
     // ── Custom GGUF import ───────────────────────────────────────────────────
 
     pub fn import_custom_gguf(&self, source_path: &Path) -> Result<LlmModelInfo, String> {
-        Self::validate_gguf_header(source_path)?;
-
-        let filename = source_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .ok_or_else(|| "Invalid file path".to_string())?
-            .to_string();
-
-        let dest_path = self.models_dir.join(&filename);
-
-        fs::copy(source_path, &dest_path)
-            .map_err(|e| format!("Failed to copy GGUF file: {}", e))?;
+        let (filename, dest_path) = Self::copy_custom_gguf(&self.models_dir, source_path)?;
 
         let size_mb = dest_path
             .metadata()
@@ -776,6 +765,30 @@ impl LlmManager {
         let _ = self.app_handle.emit("llm-custom-model-imported", &info);
 
         Ok(info)
+    }
+
+    /// Copy a GGUF into the top of the models folder, under its own file name. The
+    /// file name has no folder part, so the copy can never land in Cohere Nano's
+    /// own folder. The name Nano had at the top before it moved stays refused.
+    fn copy_custom_gguf(
+        models_dir: &Path,
+        source_path: &Path,
+    ) -> Result<(String, PathBuf), String> {
+        Self::validate_gguf_header(source_path)?;
+
+        let filename = source_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| "Invalid file path".to_string())?
+            .to_string();
+        if is_cohere_nano_file(&filename) {
+            return Err("This file name is reserved for the Cohere Nano model".to_string());
+        }
+
+        let dest_path = models_dir.join(&filename);
+        fs::copy(source_path, &dest_path)
+            .map_err(|e| format!("Failed to copy GGUF file: {}", e))?;
+        Ok((filename, dest_path))
     }
 
     // ── Load / Unload / Inference ────────────────────────────────────────────
@@ -1000,11 +1013,88 @@ pub fn should_unload(idle_ms: u64, limit_seconds: u64) -> bool {
 
 // ── Unit Tests ────────────────────────────────────────────────────────────────
 
+/// Whether a file name is the one Cohere Nano had at the top of the models folder
+/// before it moved to its own folder. Earlier builds may have left the file there,
+/// so it is neither listed nor overwritten as a custom LLM. Case is ignored: on
+/// macOS and Windows a case variant names the same file.
+fn is_cohere_nano_file(filename: &str) -> bool {
+    filename.eq_ignore_ascii_case(crate::managers::model::COHERE_NANO_FILENAME)
+}
+
+/// A `.gguf` in the models folder that is neither a catalogue LLM nor the
+/// Cohere Nano transcription model.
+fn is_custom_llm_file(
+    filename: &str,
+    catalogue_filenames: &std::collections::HashSet<String>,
+) -> bool {
+    !catalogue_filenames.contains(filename) && !is_cohere_nano_file(filename)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Write;
     use tempfile::TempDir;
+
+    #[test]
+    fn the_custom_import_and_nano_never_share_a_file() {
+        let models = TempDir::new().unwrap();
+        let sources = TempDir::new().unwrap();
+        let nano = models
+            .path()
+            .join(crate::managers::model::cohere_nano_model_info().filename);
+        fs::create_dir_all(nano.parent().unwrap()).unwrap();
+        fs::write(&nano, b"GGUF nano").unwrap();
+
+        let import = |name: &str| {
+            let source = sources.path().join(name);
+            fs::write(&source, b"GGUF custom").unwrap();
+            LlmManager::copy_custom_gguf(models.path(), &source)
+        };
+        // The name Nano had at the top, in any case, stays refused.
+        assert!(import(crate::managers::model::COHERE_NANO_FILENAME).is_err());
+        assert!(import("COHERE-TRANSCRIBE-2.0-NANO-Q8_0.GGUF").is_err());
+        // Other names, including one a case-folding file system (ext4 casefold,
+        // APFS) treats as Nano's (U+017F), land at the top, outside Nano's folder.
+        let mut imported = Vec::new();
+        for name in [
+            "cohere-tran\u{17f}cribe-2.0-nano-Q8_0.gguf",
+            "my-model.gguf",
+        ] {
+            let (_, dest) = import(name).unwrap();
+            assert_eq!(dest.parent(), Some(models.path()));
+            assert_ne!(dest.parent(), nano.parent());
+            imported.push(dest);
+        }
+        assert_eq!(fs::read(&nano).unwrap(), b"GGUF nano", "Nano untouched");
+
+        // Deleting Nano's file leaves every imported GGUF.
+        fs::remove_file(&nano).unwrap();
+        for dest in imported {
+            assert_eq!(fs::read(dest).unwrap(), b"GGUF custom");
+        }
+    }
+
+    #[test]
+    fn cohere_nano_gguf_is_not_listed_as_a_custom_llm() {
+        let catalogue: std::collections::HashSet<String> = LlmManager::catalogue()
+            .iter()
+            .map(|m| m.filename.clone())
+            .collect();
+        assert!(!is_custom_llm_file(
+            crate::managers::model::COHERE_NANO_FILENAME,
+            &catalogue
+        ));
+        assert!(!is_custom_llm_file(
+            "COHERE-transcribe-2.0-nano-Q8_0.gguf",
+            &catalogue
+        ));
+        assert!(!is_custom_llm_file(
+            &crate::managers::model::COHERE_NANO_FILENAME.to_uppercase(),
+            &catalogue
+        ));
+        assert!(is_custom_llm_file("my-own-model.gguf", &catalogue));
+    }
 
     // ── Task 1 tests: catalogue + settings serde ──────────────────────────────
 

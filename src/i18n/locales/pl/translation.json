@@ -149,6 +149,10 @@
       "cohere-int8": {
         "name": "Cohere",
         "description": "Duży, wolniejszy, ale bardzo dokładny model wielojęzyczny."
+      },
+      "cohere-transcribe-2-nano": {
+        "name": "Cohere Nano (test)",
+        "description": "Test. Mały wielojęzyczny model Cohere, 14 języków."
       }
     },
     "errors": {
@@ -585,6 +589,15 @@
       "logTranscripts": {
         "label": "Zapisuj transkrypcje w logu",
         "description": "Zapisuje dyktowany tekst w pliku logu na poziomie Debug. Domyślnie wyłączone: włącz tylko do debugowania transkrypcji, a potem wyłącz."
+      },
+      "cohereNanoTrial": {
+        "label": "Test Cohere Nano",
+        "description": "Pokazuje model Cohere Nano na liście modeli, aby go wypróbować. Po wyłączeniu jest znowu ukryty, a aplikacja wraca do poprzedniego modelu.",
+        "errors": {
+          "busy": "Model wciąż się ładuje, więc test Cohere Nano nie został zmieniony. Spróbuj ponownie za chwilę.",
+          "noModel": "Test Cohere Nano jest wyłączony, ale nie udało się wybrać innego modelu. Wybierz lub pobierz inny model.",
+          "failed": "Nie udało się zmienić testu Cohere Nano: {{error}}"
+        }
       },
       "updateChecks": {
         "label": "Sprawdzaj aktualizacje",

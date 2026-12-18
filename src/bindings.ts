@@ -657,6 +657,26 @@ async getAvailableModels() : Promise<Result<ModelInfo[], string>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * The Debug switch for the Cohere Nano trial. The command first takes the
+ * model loading slot (waiting up to 30 s), so no model switch or load runs
+ * between reading and writing the setting; if the slot stays busy it changes
+ * nothing and fails with `trial_busy: …`. Turning the trial off unloads a
+ * resident Nano whatever model is selected. If Nano was selected, or nothing is
+ * selected while a previous model is recorded, it goes back to the model
+ * selected before Nano, still holding the slot; a non-empty selection is never
+ * changed. That model stays recorded until the replacement is selected; if none
+ * can be, the command fails with `trial_no_model: …` rather than reporting
+ * success with no model selected.
+ */
+async changeCohereNanoTrialSetting(enabled: boolean) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("change_cohere_nano_trial_setting", { enabled }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getModelInfo(modelId: string) : Promise<Result<ModelInfo | null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_model_info", { modelId }) };
@@ -1064,7 +1084,15 @@ llmDownloadProgress: "llm-download-progress"
 
 /** user-defined types **/
 
-export type AppSettings = { bindings: Partial<{ [key in string]: ShortcutBinding }>; push_to_talk: boolean; audio_feedback: boolean; audio_feedback_volume?: number; sound_theme?: SoundTheme; start_hidden?: boolean; autostart_enabled?: boolean; update_checks_enabled?: boolean; selected_model?: string; always_on_microphone?: boolean; selected_microphone?: string | null; clamshell_microphone?: string | null; selected_output_device?: string | null; translate_to_english?: boolean; selected_language?: string; overlay_position?: OverlayPosition; debug_mode?: boolean; log_level?: LogLevel; log_transcripts?: boolean; custom_words?: string[]; model_unload_timeout?: ModelUnloadTimeout; word_correction_threshold?: number; history_limit?: number; recording_retention_period?: RecordingRetentionPeriod; paste_method?: PasteMethod; clipboard_handling?: ClipboardHandling; auto_submit?: boolean; auto_submit_key?: AutoSubmitKey; post_process_provider_id?: string; post_process_providers?: PostProcessProvider[]; post_process_api_keys?: SecretMap; post_process_models?: Partial<{ [key in string]: string }>; post_process_prompts?: LLMPrompt[]; post_process_selected_prompt_id?: string | null; settings_schema_version?: number; smart_modes?: SmartMode[]; smart_mode_active_id?: string | null; mute_while_recording?: boolean; append_trailing_space?: boolean; app_language?: string; enable_cloud_providers?: boolean; lazy_stream_close?: boolean; keyboard_implementation?: KeyboardImplementation; show_tray_icon?: boolean; paste_delay_ms?: number; typing_tool?: TypingTool; external_script_path: string | null; custom_filler_words?: string[] | null; whisper_accelerator?: WhisperAcceleratorSetting; ort_accelerator?: OrtAcceleratorSetting; whisper_gpu_device?: number; extra_recording_buffer_ms?: number; active_llm_model_id?: string | null; llm_unload_timeout?: ModelUnloadTimeout }
+export type AppSettings = { bindings: Partial<{ [key in string]: ShortcutBinding }>; push_to_talk: boolean; audio_feedback: boolean; audio_feedback_volume?: number; sound_theme?: SoundTheme; start_hidden?: boolean; autostart_enabled?: boolean; update_checks_enabled?: boolean; selected_model?: string; always_on_microphone?: boolean; selected_microphone?: string | null; clamshell_microphone?: string | null; selected_output_device?: string | null; translate_to_english?: boolean; selected_language?: string; overlay_position?: OverlayPosition; debug_mode?: boolean; log_level?: LogLevel; log_transcripts?: boolean; 
+/**
+ * Debug switch for the Cohere Transcribe 2 Nano trial (#43). Off, Nano is not listed.
+ */
+cohere_nano_trial?: boolean; 
+/**
+ * The model selected before Nano, restored when the trial switch goes off.
+ */
+model_before_cohere_nano?: string | null; custom_words?: string[]; model_unload_timeout?: ModelUnloadTimeout; word_correction_threshold?: number; history_limit?: number; recording_retention_period?: RecordingRetentionPeriod; paste_method?: PasteMethod; clipboard_handling?: ClipboardHandling; auto_submit?: boolean; auto_submit_key?: AutoSubmitKey; post_process_provider_id?: string; post_process_providers?: PostProcessProvider[]; post_process_api_keys?: SecretMap; post_process_models?: Partial<{ [key in string]: string }>; post_process_prompts?: LLMPrompt[]; post_process_selected_prompt_id?: string | null; settings_schema_version?: number; smart_modes?: SmartMode[]; smart_mode_active_id?: string | null; mute_while_recording?: boolean; append_trailing_space?: boolean; app_language?: string; enable_cloud_providers?: boolean; lazy_stream_close?: boolean; keyboard_implementation?: KeyboardImplementation; show_tray_icon?: boolean; paste_delay_ms?: number; typing_tool?: TypingTool; external_script_path: string | null; custom_filler_words?: string[] | null; whisper_accelerator?: WhisperAcceleratorSetting; ort_accelerator?: OrtAcceleratorSetting; whisper_gpu_device?: number; extra_recording_buffer_ms?: number; active_llm_model_id?: string | null; llm_unload_timeout?: ModelUnloadTimeout }
 export type AudioDevice = { index: string; name: string; is_default: boolean }
 /**
  * What the UI shows about a file before the user commits to transcribing it.
@@ -1088,7 +1116,11 @@ export type AvailableAccelerators = { whisper: string[]; ort: string[]; gpu_devi
 export type BindingResponse = { success: boolean; binding: ShortcutBinding | null; error: string | null }
 export type ClipboardHandling = "dont_modify" | "copy_to_clipboard"
 export type CustomSounds = { start: boolean; stop: boolean }
-export type EngineType = "Whisper" | "Parakeet" | "Moonshine" | "MoonshineStreaming" | "SenseVoice" | "GigaAM" | "Canary" | "Cohere"
+export type EngineType = "Whisper" | "Parakeet" | "Moonshine" | "MoonshineStreaming" | "SenseVoice" | "GigaAM" | "Canary" | "Cohere" | 
+/**
+ * Cohere Transcribe 2 Nano, run by transcribe.cpp (cohere_v2 GGUF).
+ */
+"CohereNano"
 /**
  * Everything that can go wrong with an import, as distinct cases.
  * 

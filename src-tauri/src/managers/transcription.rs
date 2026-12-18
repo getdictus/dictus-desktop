@@ -1,7 +1,10 @@
 use crate::audio_toolkit::constants::WHISPER_SAMPLE_RATE;
 use crate::audio_toolkit::{apply_custom_words, filter_transcription_output, long_audio};
 use crate::managers::audio::AudioRecordingManager;
-use crate::managers::model::{EngineType, ModelManager};
+pub use crate::managers::loading_slot::LoadingGuard;
+use crate::managers::loading_slot::LoadingSlot;
+use crate::managers::model::{EngineType, ModelManager, COHERE_NANO_MODEL_ID};
+use crate::managers::nano_trial;
 use crate::settings::{
     get_settings, AppSettings, ModelUnloadTimeout, OrtAcceleratorSetting, WhisperAcceleratorSetting,
 };
@@ -11,7 +14,7 @@ use serde::Serialize;
 use specta::Type;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread;
 use std::time::{Duration, SystemTime};
 use tauri::{AppHandle, Emitter, Manager};
@@ -46,21 +49,7 @@ enum LoadedEngine {
     GigaAM(GigaAMModel),
     Canary(CanaryModel),
     Cohere(CohereModel),
-}
-
-/// RAII guard that clears the `is_loading` flag and notifies waiters on drop.
-/// Ensures the loading flag is always reset, even on early returns or panics.
-pub struct LoadingGuard {
-    is_loading: Arc<Mutex<bool>>,
-    loading_condvar: Arc<Condvar>,
-}
-
-impl Drop for LoadingGuard {
-    fn drop(&mut self) {
-        let mut is_loading = self.is_loading.lock().unwrap();
-        *is_loading = false;
-        self.loading_condvar.notify_all();
-    }
+    CohereNano(transcribe_cpp::Session),
 }
 
 #[derive(Clone)]
@@ -72,8 +61,7 @@ pub struct TranscriptionManager {
     last_activity: Arc<AtomicU64>,
     shutdown_signal: Arc<AtomicBool>,
     watcher_handle: Arc<Mutex<Option<thread::JoinHandle<()>>>>,
-    is_loading: Arc<Mutex<bool>>,
-    loading_condvar: Arc<Condvar>,
+    loading: Arc<LoadingSlot>,
 }
 
 impl TranscriptionManager {
@@ -86,8 +74,7 @@ impl TranscriptionManager {
             last_activity: Arc::new(AtomicU64::new(Self::now_ms())),
             shutdown_signal: Arc::new(AtomicBool::new(false)),
             watcher_handle: Arc::new(Mutex::new(None)),
-            is_loading: Arc::new(Mutex::new(false)),
-            loading_condvar: Arc::new(Condvar::new()),
+            loading: LoadingSlot::new(),
         };
 
         // Start the idle watcher
@@ -182,15 +169,45 @@ impl TranscriptionManager {
     /// clear the flag and wake waiters. Returns `None` if a load is already in
     /// progress.
     pub fn try_start_loading(&self) -> Option<LoadingGuard> {
-        let mut is_loading = self.is_loading.lock().unwrap();
-        if *is_loading {
-            return None;
+        self.loading.try_take()
+    }
+
+    /// The loading slot itself, for callers that wait for it (the Cohere Nano switch).
+    pub fn loading_slot(&self) -> &Arc<LoadingSlot> {
+        &self.loading
+    }
+
+    /// After the Cohere Nano trial is turned off: take Nano out of memory whatever
+    /// model is selected; another resident engine stays. Returns whether Nano was
+    /// evicted. The caller holds the loading slot, so no load can put it back.
+    pub fn evict_cohere_nano_after(&self, change: &nano_trial::TrialChange) -> bool {
+        let evicted = {
+            let mut engine = self.lock_engine();
+            nano_trial::evict_after_trial_change(change, &mut engine, |e| {
+                matches!(e, LoadedEngine::CohereNano(_))
+            })
+        };
+        let Some(evicted) = evicted else {
+            return false;
+        };
+        drop(evicted);
+        {
+            let mut current = self.current_model_id.lock().unwrap();
+            if current.as_deref() == Some(COHERE_NANO_MODEL_ID) {
+                *current = None;
+            }
         }
-        *is_loading = true;
-        Some(LoadingGuard {
-            is_loading: self.is_loading.clone(),
-            loading_condvar: self.loading_condvar.clone(),
-        })
+        info!("Cohere Nano trial turned off: Nano unloaded from memory");
+        let _ = self.app_handle.emit(
+            "model-state-changed",
+            ModelStateEvent {
+                event_type: "unloaded".to_string(),
+                model_id: None,
+                model_name: None,
+                error: None,
+            },
+        );
+        true
     }
 
     pub fn unload_model(&self) -> Result<()> {
@@ -378,12 +395,35 @@ impl TranscriptionManager {
                 })?;
                 LoadedEngine::Cohere(engine)
             }
+            EngineType::CohereNano => {
+                static NATIVE_LOGS: std::sync::Once = std::sync::Once::new();
+                NATIVE_LOGS.call_once(transcribe_cpp::init_logging);
+                let session = transcribe_cpp::Model::load(&model_path)
+                    .and_then(|model| model.session())
+                    .map_err(|e| {
+                        let error_msg =
+                            format!("Failed to load Cohere Nano model {}: {}", model_id, e);
+                        emit_loading_failed(&error_msg);
+                        anyhow::anyhow!(error_msg)
+                    })?;
+                LoadedEngine::CohereNano(session)
+            }
         };
 
-        // Update the current engine and model ID
+        // Update the current engine and model ID. A Nano load that outlived the trial
+        // (switched off meanwhile) drops its engine instead; the check runs under the
+        // engine lock, which the switch-off takes after writing the setting.
         {
+            let is_nano = matches!(loaded_engine, LoadedEngine::CohereNano(_));
             let mut engine = self.lock_engine();
-            *engine = Some(loaded_engine);
+            let allowed =
+                !is_nano || nano_trial::engine_allowed(true, &get_settings(&self.app_handle));
+            if !nano_trial::commit_engine(&mut *engine, loaded_engine, allowed) {
+                drop(engine);
+                let error_msg = "The Cohere Nano trial was turned off while Nano was loading";
+                emit_loading_failed(error_msg);
+                return Err(anyhow::anyhow!(error_msg));
+            }
         }
         {
             let mut current_model = self.current_model_id.lock().unwrap();
@@ -415,21 +455,19 @@ impl TranscriptionManager {
 
     /// Kicks off the model loading in a background thread if it's not already loaded
     pub fn initiate_model_load(&self) {
-        let mut is_loading = self.is_loading.lock().unwrap();
-        if *is_loading || self.is_model_loaded() {
+        // The residency check runs under the slot's lock: the slot is marked busy
+        // only when a load starts, so a model switch is not refused meanwhile.
+        let Some(loading) = self.loading.try_take_if(|| !self.is_model_loaded()) else {
             return;
-        }
+        };
 
-        *is_loading = true;
         let self_clone = self.clone();
         thread::spawn(move || {
             let settings = get_settings(&self_clone.app_handle);
             if let Err(e) = self_clone.load_model(&settings.selected_model) {
                 error!("Failed to load model: {}", e);
             }
-            let mut is_loading = self_clone.is_loading.lock().unwrap();
-            *is_loading = false;
-            self_clone.loading_condvar.notify_all();
+            drop(loading);
         });
     }
 
@@ -462,10 +500,7 @@ impl TranscriptionManager {
         // Check if model is loaded, if not try to load it
         {
             // If the model is loading, wait for it to complete.
-            let mut is_loading = self.is_loading.lock().unwrap();
-            while *is_loading {
-                is_loading = self.loading_condvar.wait(is_loading).unwrap();
-            }
+            self.loading.wait_idle();
 
             let engine_guard = self.lock_engine();
             if engine_guard.is_none() {
@@ -530,9 +565,29 @@ impl TranscriptionManager {
 
             match transcribe_result {
                 Ok(inner_result) => {
-                    // Success or normal error — put the engine back
+                    // Success or normal error — put the engine back, unless it is Nano
+                    // and Nano is no longer the selected model with its trial on (the
+                    // trial was turned off, maybe on again, during the run): then it is
+                    // dropped and whatever was loaded meanwhile stays.
+                    let is_nano = matches!(engine, LoadedEngine::CohereNano(_));
                     let mut engine_guard = self.lock_engine();
-                    *engine_guard = Some(engine);
+                    let allowed = nano_trial::engine_returns_after_run(
+                        is_nano,
+                        &get_settings(&self.app_handle),
+                    );
+                    if !nano_trial::commit_engine(&mut *engine_guard, engine, allowed) {
+                        drop(engine_guard);
+                        info!(
+                            "Cohere Nano is no longer the selected model or its trial is off: Nano is not kept after this run"
+                        );
+                        let mut current_model = self
+                            .current_model_id
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner());
+                        if current_model.as_deref() == Some(COHERE_NANO_MODEL_ID) {
+                            *current_model = None;
+                        }
+                    }
                     inner_result?
                 }
                 Err(panic_payload) => {
@@ -655,7 +710,7 @@ impl LoadedEngine {
     /// degrades at 60 s; streaming Moonshine and Canary silently stop decoding part way
     /// through a 73 s English recording (about half of its 248 words). SenseVoice
     /// handles it whole and Whisper windows internally; GigaAM and Cohere were not
-    /// measured.
+    /// measured. Cohere Nano splits audio past 35 s itself, at quiet points.
     fn max_window_secs(&self) -> Option<f32> {
         match self {
             LoadedEngine::Parakeet(_) => Some(6.0),
@@ -801,6 +856,28 @@ fn transcribe_once(
             cohere_engine
                 .transcribe(audio, &options)
                 .map_err(|e| anyhow::anyhow!("Cohere transcription failed: {}", e))
+        }
+        LoadedEngine::CohereNano(session) => {
+            let language = match validated_language {
+                "auto" => None,
+                "zh-Hans" | "zh-Hant" => Some("zh".to_string()),
+                other => Some(other.to_string()),
+            };
+            let options = transcribe_cpp::RunOptions {
+                language,
+                ..Default::default()
+            };
+            let transcript = session
+                .run(audio, &options)
+                .map_err(|e| anyhow::anyhow!("Cohere Nano transcription failed: {}", e))?;
+            let truncated = session.was_truncated();
+            if truncated {
+                warn!("Cohere Nano truncated its output (decode budget reached)");
+            }
+            Ok(transcribe_rs::TranscriptionResult {
+                text: nano_trial::nano_output(transcript.text, truncated)?,
+                segments: None,
+            })
         }
     }
 }

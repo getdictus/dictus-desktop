@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { WordCorrectionThreshold } from "./WordCorrectionThreshold";
 import { LogLevelSelector } from "./LogLevelSelector";
 import { LogTranscriptsToggle } from "./LogTranscriptsToggle";
+import { CohereNanoTrialToggle } from "./CohereNanoTrialToggle";
 import { PasteDelay } from "./PasteDelay";
 import { RecordingBuffer } from "./RecordingBuffer";
 import { SimulateUpdaterRestart } from "./SimulateUpdaterRestart";
@@ -25,6 +26,7 @@ export const DebugSettings: React.FC = () => {
         <LogLevelSelector grouped={true} />
         <LogTranscriptsToggle descriptionMode="inline" grouped={true} />
         <UpdateChecksToggle descriptionMode="tooltip" grouped={true} />
+        <CohereNanoTrialToggle descriptionMode="tooltip" grouped={true} />
         <SoundPicker
           label={t("settings.debug.soundTheme.label")}
           description={t("settings.debug.soundTheme.description")}

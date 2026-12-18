@@ -1,7 +1,9 @@
-use crate::managers::model::{ModelInfo, ModelManager};
-use crate::managers::transcription::{ModelStateEvent, TranscriptionManager};
-use crate::settings::{get_settings, write_settings, ModelUnloadTimeout};
+use crate::managers::model::{fallback_model, ModelInfo, ModelManager, COHERE_NANO_MODEL_ID};
+use crate::managers::nano_trial::{self, SettingsStore, TRIAL_BUSY, TRIAL_NO_MODEL};
+use crate::managers::transcription::{LoadingGuard, ModelStateEvent, TranscriptionManager};
+use crate::settings::{get_settings, write_settings, AppSettings, ModelUnloadTimeout};
 use std::sync::Arc;
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 #[tauri::command]
@@ -75,15 +77,27 @@ pub async fn delete_model(
 /// unless the unload timeout is set to "Immediately" (in which case the model
 /// will be loaded on-demand during the next transcription).
 pub fn switch_active_model(app: &AppHandle, model_id: &str) -> Result<(), String> {
-    let model_manager = app.state::<Arc<ModelManager>>();
     let transcription_manager = app.state::<Arc<TranscriptionManager>>();
 
     // Atomically claim the loading slot — prevents concurrent model loads
     // from tray double-clicks or overlapping commands. The guard resets the
     // flag on drop (including early returns, errors, and panics).
-    let _loading_guard = transcription_manager
+    let loading_guard = transcription_manager
         .try_start_loading()
         .ok_or_else(|| "Model load already in progress".to_string())?;
+
+    switch_active_model_with_slot(app, model_id, &loading_guard)
+}
+
+/// [`switch_active_model`] for a caller that already holds the loading slot
+/// (the Cohere Nano switch, which keeps it until the previous model is back).
+fn switch_active_model_with_slot(
+    app: &AppHandle,
+    model_id: &str,
+    _loading_guard: &LoadingGuard,
+) -> Result<(), String> {
+    let model_manager = app.state::<Arc<ModelManager>>();
+    let transcription_manager = app.state::<Arc<TranscriptionManager>>();
 
     // Check if model exists and is available
     let model_info = model_manager
@@ -94,64 +108,57 @@ pub fn switch_active_model(app: &AppHandle, model_id: &str) -> Result<(), String
         return Err(format!("Model not downloaded: {}", model_id));
     }
 
-    let settings = get_settings(app);
-    let unload_timeout = settings.model_unload_timeout;
-    let old_model = settings.selected_model.clone();
+    let unload_timeout = get_settings(app).model_unload_timeout;
 
     // Persist the new selection early so the frontend sees the correct model
     // when it reacts to events emitted by load_model.
-    let mut settings = settings;
-    settings.selected_model = model_id.to_string();
-
-    // Reset language to auto if the new model doesn't support the currently selected language.
-    // This prevents stale language settings from causing errors (e.g. Canary receiving zh-Hans)
-    // and stops downstream processing (e.g. OpenCC) from running on an irrelevant language.
-    if settings.selected_language != "auto"
-        && !model_info.supported_languages.is_empty()
-        && !model_info
-            .supported_languages
-            .contains(&settings.selected_language)
-    {
-        log::info!(
-            "Resetting language from '{}' to 'auto' (not supported by {})",
-            settings.selected_language,
-            model_id
-        );
-        settings.selected_language = "auto".to_string();
-    }
-
-    write_settings(app, settings);
-
-    // Skip eager loading if unload is set to "Immediately" — the model
-    // will be loaded on-demand during the next transcription.
-    if unload_timeout == ModelUnloadTimeout::Immediately {
-        // Notify frontend — load_model won't be called so no events
-        // would otherwise be emitted.
-        let _ = app.emit(
-            "model-state-changed",
-            ModelStateEvent {
-                event_type: "selection_changed".to_string(),
-                model_id: Some(model_id.to_string()),
-                model_name: Some(model_info.name.clone()),
-                error: None,
-            },
-        );
-        log::info!(
-            "Model selection changed to {} (not loading — unload set to Immediately).",
-            model_id
-        );
-        return Ok(());
-    }
-
-    // Load the model. On failure, revert the persisted selection.
-    if let Err(e) = transcription_manager.load_model(model_id) {
-        let mut settings = get_settings(app);
-        settings.selected_model = old_model;
-        write_settings(app, settings);
-        return Err(e.to_string());
-    }
-
-    Ok(())
+    nano_trial::select_then_load(
+        &AppStore(app),
+        model_id,
+        |settings| {
+            // Reset language to auto if the new model doesn't support the currently selected language.
+            // This prevents stale language settings from causing errors (e.g. Canary receiving zh-Hans)
+            // and stops downstream processing (e.g. OpenCC) from running on an irrelevant language.
+            if settings.selected_language != "auto"
+                && !model_info.supported_languages.is_empty()
+                && !model_info
+                    .supported_languages
+                    .contains(&settings.selected_language)
+            {
+                log::info!(
+                    "Resetting language from '{}' to 'auto' (not supported by {})",
+                    settings.selected_language,
+                    model_id
+                );
+                settings.selected_language = "auto".to_string();
+            }
+        },
+        || {
+            // Skip eager loading if unload is set to "Immediately" — the model
+            // will be loaded on-demand during the next transcription.
+            if unload_timeout == ModelUnloadTimeout::Immediately {
+                // Notify frontend — load_model won't be called so no events
+                // would otherwise be emitted.
+                let _ = app.emit(
+                    "model-state-changed",
+                    ModelStateEvent {
+                        event_type: "selection_changed".to_string(),
+                        model_id: Some(model_id.to_string()),
+                        model_name: Some(model_info.name.clone()),
+                        error: None,
+                    },
+                );
+                log::info!(
+                    "Model selection changed to {} (not loading — unload set to Immediately).",
+                    model_id
+                );
+                return Ok(());
+            }
+            transcription_manager
+                .load_model(model_id)
+                .map_err(|e| e.to_string())
+        },
+    )
 }
 
 #[tauri::command]
@@ -163,6 +170,105 @@ pub async fn set_active_model(
     model_id: String,
 ) -> Result<(), String> {
     switch_active_model(&app_handle, &model_id)
+}
+
+/// The app's settings store, as the Cohere Nano trial reads and writes it.
+struct AppStore<'a>(&'a AppHandle);
+
+impl SettingsStore for AppStore<'_> {
+    fn load(&self) -> AppSettings {
+        get_settings(self.0)
+    }
+    fn save(&self, settings: AppSettings) {
+        write_settings(self.0, settings);
+    }
+}
+
+/// The Debug switch for the Cohere Nano trial. The command first takes the
+/// model loading slot (waiting up to 30 s), so no model switch or load runs
+/// between reading and writing the setting; if the slot stays busy it changes
+/// nothing and fails with `trial_busy: …`. Turning the trial off unloads a
+/// resident Nano whatever model is selected. If Nano was selected, or nothing is
+/// selected while a previous model is recorded, it goes back to the model
+/// selected before Nano, still holding the slot; a non-empty selection is never
+/// changed. That model stays recorded until the replacement is selected; if none
+/// can be, the command fails with `trial_no_model: …` rather than reporting
+/// success with no model selected.
+#[tauri::command]
+#[specta::specta]
+pub async fn change_cohere_nano_trial_setting(
+    app_handle: AppHandle,
+    enabled: bool,
+) -> Result<(), String> {
+    let model_manager = app_handle.state::<Arc<ModelManager>>();
+    let transcription_manager = app_handle.state::<Arc<TranscriptionManager>>();
+
+    let (loading_guard, change) = nano_trial::change_trial(
+        transcription_manager.loading_slot(),
+        &AppStore(&app_handle),
+        enabled,
+        Duration::from_secs(30),
+    )
+    .map_err(|_| {
+        log::warn!("Cohere Nano switch: model loading slot still busy after 30 s, nothing changed");
+        format!("{TRIAL_BUSY}: a model is still loading, nothing was changed")
+    })?;
+
+    // Checked after the setting is written: a Nano download that registers later sees Nano
+    // unlisted and stops by itself (download_model re-checks the catalogue).
+    if !enabled && model_manager.has_active_download(COHERE_NANO_MODEL_ID) {
+        let _ = model_manager.cancel_download(COHERE_NANO_MODEL_ID);
+    }
+
+    if !enabled {
+        transcription_manager.evict_cohere_nano_after(&change);
+    }
+
+    let restored = if change.restore_previous {
+        let fallback = fallback_model(
+            &model_manager.get_available_models(),
+            change.previous.as_deref(),
+        );
+        log::info!("Cohere Nano trial off, back to model {:?}", fallback);
+        match fallback {
+            Some(model_id) => switch_active_model_with_slot(&app_handle, &model_id, &loading_guard),
+            None => Err("no downloaded model to go back to".to_string()),
+        }
+    } else {
+        Ok(())
+    };
+
+    let _ = app_handle.emit(
+        "model-state-changed",
+        ModelStateEvent {
+            event_type: "catalogue_changed".to_string(),
+            model_id: None,
+            model_name: None,
+            error: None,
+        },
+    );
+
+    let result = match restored {
+        Ok(()) => {
+            if change.restore_previous {
+                let mut settings = get_settings(&app_handle);
+                settings.model_before_cohere_nano = None;
+                write_settings(&app_handle, settings);
+            }
+            Ok(())
+        }
+        Err(e) => {
+            log::warn!(
+                "Cohere Nano trial off, but no model could be selected: {}",
+                e
+            );
+            Err(format!(
+                "{TRIAL_NO_MODEL}: the Cohere Nano trial is off, but no model could be selected: {e}"
+            ))
+        }
+    };
+    drop(loading_guard);
+    result
 }
 
 #[tauri::command]

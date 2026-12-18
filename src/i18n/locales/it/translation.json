@@ -149,6 +149,10 @@
       "cohere-int8": {
         "name": "Cohere",
         "description": "Un modello grande, più lento, ma molto accurato e multilingue."
+      },
+      "cohere-transcribe-2-nano": {
+        "name": "Cohere Nano (prova)",
+        "description": "Prova. Piccolo modello multilingue di Cohere, 14 lingue."
       }
     },
     "errors": {
@@ -585,6 +589,15 @@
       "logTranscripts": {
         "label": "Registra le trascrizioni",
         "description": "Scrive il testo dettato nel file di log a livello Debug. Disattivato per impostazione predefinita: attivalo solo per il debug di una trascrizione, poi disattivalo."
+      },
+      "cohereNanoTrial": {
+        "label": "Prova di Cohere Nano",
+        "description": "Mostra il modello Cohere Nano nell'elenco dei modelli, per provarlo. Disattivandolo viene nascosto e si torna al modello precedente.",
+        "errors": {
+          "busy": "Un modello è ancora in caricamento, quindi la prova di Cohere Nano non è stata modificata. Riprova tra un momento.",
+          "noModel": "La prova di Cohere Nano è disattivata, ma non è stato possibile selezionare un altro modello. Seleziona o scarica un altro modello.",
+          "failed": "Impossibile modificare la prova di Cohere Nano: {{error}}"
+        }
       },
       "updateChecks": {
         "label": "Controlla aggiornamenti",

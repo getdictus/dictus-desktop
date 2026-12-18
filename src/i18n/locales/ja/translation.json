@@ -149,6 +149,10 @@
       "cohere-int8": {
         "name": "Cohere",
         "description": "大型で低速ですが、非常に高精度な多言語モデル。"
+      },
+      "cohere-transcribe-2-nano": {
+        "name": "Cohere Nano（試用）",
+        "description": "試用版。Cohere の小型多言語モデル、14 言語対応。"
       }
     },
     "errors": {
@@ -585,6 +589,15 @@
       "logTranscripts": {
         "label": "文字起こしをログに記録",
         "description": "口述したテキストを Debug レベルでログファイルに書き込みます。既定ではオフです。文字起こしのデバッグ時のみオンにし、終わったらオフに戻してください。"
+      },
+      "cohereNanoTrial": {
+        "label": "Cohere Nano の試用",
+        "description": "モデル一覧に Cohere Nano を表示して試用します。オフにすると再び非表示になり、以前のモデルに戻ります。",
+        "errors": {
+          "busy": "モデルの読み込み中のため、Cohere Nano の試用は変更されませんでした。しばらくしてからもう一度お試しください。",
+          "noModel": "Cohere Nano の試用はオフになりましたが、他のモデルを選択できませんでした。別のモデルを選択するか、ダウンロードしてください。",
+          "failed": "Cohere Nano の試用を変更できませんでした: {{error}}"
+        }
       },
       "updateChecks": {
         "label": "アップデートを確認",

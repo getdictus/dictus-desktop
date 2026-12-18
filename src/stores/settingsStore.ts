@@ -8,6 +8,9 @@ import type {
   OrtAcceleratorSetting,
 } from "@/bindings";
 import { commands } from "@/bindings";
+import { toast } from "sonner";
+import i18n from "@/i18n";
+import { applyCohereNanoTrial } from "./cohereNanoTrial";
 
 interface SettingsStore {
   settings: Settings | null;
@@ -138,6 +141,12 @@ const settingUpdaters: {
   log_level: (value) => commands.setLogLevel(value as any),
   log_transcripts: (value) =>
     commands.changeLogTranscriptsSetting(value as boolean),
+  cohere_nano_trial: (value) =>
+    applyCohereNanoTrial(value as boolean, {
+      change: commands.changeCohereNanoTrialSetting,
+      refresh: () => useSettingsStore.getState().refreshSettings(),
+      notify: (key, error) => toast.error(i18n.t(key, { error })),
+    }),
   app_language: (value) => commands.changeAppLanguageSetting(value as string),
   enable_cloud_providers: (value) =>
     commands.changeEnableCloudProvidersSetting(value as boolean),

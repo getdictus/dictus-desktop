@@ -84,6 +84,8 @@ tar = "0.4.44"
 flate2 = "1.0"
 sha2 = "0.10"
 transcribe-rs = { version = "0.3.8", features = ["whisper-cpp", "onnx"] }
+# Cohere Transcribe 2 Nano (cohere_v2 GGUF) only, behind the Debug switch; transcribe-rs has no engine for it.
+transcribe-cpp = { version = "=0.6.0", default-features = false }
 handy-keys = "0.2.4"
 ferrous-opencc = "0.2.3"
 clap = { version = "4", features = ["derive"] }
@@ -142,6 +144,7 @@ winreg = "0.55"
 objc2 = "0.6"
 tauri-nspanel = { git = "https://github.com/ahkohd/tauri-nspanel", branch = "v2.1" }
 transcribe-rs = { version = "0.3.3", features = ["whisper-metal"] }
+transcribe-cpp = { version = "=0.6.0", features = ["metal"] }
 llama-cpp-2 = { version = "0.1.146", features = ["metal"] }
 # Meeting recording: the Core Audio process tap of the default output (already in the tree via cpal).
 objc2-core-audio = "0.3.2"
@@ -163,6 +166,14 @@ futures = "0.3"
 tauri-runtime = { git = "https://github.com/cjpais/tauri.git", branch = "handy-2.10.2" }
 tauri-runtime-wry = { git = "https://github.com/cjpais/tauri.git", branch = "handy-2.10.2" }
 tauri-utils = { git = "https://github.com/cjpais/tauri.git", branch = "handy-2.10.2" }
+
+[features]
+# Builds examples/ggml_coexist.rs, which needs a Whisper model and the Nano GGUF on disk.
+ggml-probe = []
+
+[[example]]
+name = "ggml_coexist"
+required-features = ["ggml-probe"]
 
 [dev-dependencies]
 tempfile = "3"

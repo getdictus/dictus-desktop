@@ -7,6 +7,8 @@
     dictation.py score <corpus> <clip-file> <history.db> <row-id> <wer-max>
     dictation.py transcribe-ms <log-dir> <mark>
     dictation.py leak-check <corpus> <history.db> <run-dir>
+    dictation.py concat <corpus> <out.wav> <clip-id>...     one 16 kHz mono s16 WAV, clips in order
+    dictation.py score-long <corpus> <history.db> <row-id> <clip-id>...
 
 The corpus is internal-testing-only: expected texts and transcripts are read into memory and never
 printed. Output carries ids, counts, scores and timings only.
@@ -25,9 +27,11 @@ import json
 import os
 import re
 import sqlite3
+import subprocess
 import sys
 import time
 import unicodedata
+import wave
 
 SPOKEN_PUNCTUATION = sorted([
     "point d interrogation", "point d exclamation", "points de suspension", "point virgule",
@@ -91,7 +95,8 @@ def last_id(db):
 def cmd_clips(corpus, sel):
     clips = manifest(corpus)
     if sel.startswith("all-"):
-        chosen = [c for c in clips if c["language"] == sel[4:]]
+        # human-spontaneous clips have no reference text, so they cannot be scored.
+        chosen = [c for c in clips if c["language"] == sel[4:] and c.get("text")]
     else:
         chosen = [c for c in clips if clip_id(c) == sel]
     if not chosen:
@@ -135,6 +140,57 @@ def cmd_score(corpus, clip_file, db, row_id, wer_max):
     gate = f"capture+wer<={wer_max}" if gated else "capture (wer report-only)"
     print(f"{'PASS' if ok else 'FAIL'} wer={w:.3f} wer_sp={w_sp:.3f} ref_words={len(ref)} hyp_words={len(hyp)} "
           f"recorded_ms={row[1]} gate={gate.replace(' ', '_')}")
+
+
+TAIL_WORDS = 15
+
+
+def clips_by_id(corpus, ids):
+    found = {clip_id(c): c for c in manifest(corpus)}
+    missing = [i for i in ids if i not in found]
+    if missing:
+        die(f"not in the manifest: {', '.join(missing)}")
+    return [found[i] for i in ids]
+
+
+def cmd_concat(corpus, out, ids):
+    pcm = b""
+    for c in clips_by_id(corpus, ids):
+        pcm += subprocess.run(
+            ["ffmpeg", "-loglevel", "error", "-i", os.path.join(corpus, c["file"]),
+             "-ar", "16000", "-ac", "1", "-f", "s16le", "-"],
+            check=True, capture_output=True).stdout
+    with wave.open(out, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(pcm)
+    print(f"{len(pcm) / 32000:.2f}")
+
+
+def cmd_score_long(corpus, db, row_id, ids):
+    """A dictation made of several clips in a row. `tail` is the share of the reference's last
+    TAIL_WORDS words found among the transcript's last 2*TAIL_WORDS: 1.0 means the end of the
+    dictation made it into the text."""
+    clips = clips_by_id(corpus, ids)
+    ref = [w for c in clips for w in words(c["text"])]
+    with db_connect(db) as con:
+        row = con.execute("SELECT transcription_text, duration_ms FROM transcription_history WHERE id = ?", (row_id,)).fetchone()
+    if row is None:
+        die(f"no history row {row_id}")
+    hyp = words(row[0])
+    pool = hyp[-2 * TAIL_WORDS:]
+    hits = 0
+    for w in ref[-TAIL_WORDS:]:
+        if w in pool:
+            pool.remove(w)
+            hits += 1
+    tail = hits / TAIL_WORDS
+    coverage = len(hyp) / len(ref)
+    duration_ms = sum(c["duration_seconds"] for c in clips) * 1000
+    ok = (row[1] or 0) >= duration_ms and tail >= 0.8 and coverage >= 0.8
+    print(f"{'PASS' if ok else 'FAIL'} wer={wer(ref, hyp):.3f} tail={tail:.2f} coverage={coverage:.2f} "
+          f"ref_words={len(ref)} hyp_words={len(hyp)} recorded_ms={row[1]} gate=capture+tail>=0.8+coverage>=0.8")
 
 
 def cmd_transcribe_ms(log_dir, mark):
@@ -197,6 +253,10 @@ def main():
         cmd_transcribe_ms(args[0], args[1])
     elif cmd == "leak-check":
         cmd_leak_check(*args)
+    elif cmd == "concat":
+        cmd_concat(args[0], args[1], args[2:])
+    elif cmd == "score-long":
+        cmd_score_long(args[0], args[1], int(args[2]), args[3:])
     else:
         die(f"unknown command {cmd}")
 

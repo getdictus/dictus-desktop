@@ -149,6 +149,10 @@
       "cohere-int8": {
         "name": "Cohere",
         "description": "Velký, pomalejší, ale velmi přesný vícejazyčný model."
+      },
+      "cohere-transcribe-2-nano": {
+        "name": "Cohere Nano (zkouška)",
+        "description": "Zkouška. Malý vícejazyčný model od Cohere, 14 jazyků."
       }
     },
     "errors": {
@@ -585,6 +589,15 @@
       "logTranscripts": {
         "label": "Zapisovat přepisy do logu",
         "description": "Zapisuje diktovaný text do souboru logu na úrovni Debug. Ve výchozím stavu vypnuto: zapněte jen pro ladění přepisu a pak zase vypněte."
+      },
+      "cohereNanoTrial": {
+        "label": "Zkouška Cohere Nano",
+        "description": "Zobrazí model Cohere Nano v seznamu modelů, abyste ho mohli vyzkoušet. Po vypnutí se znovu skryje a aplikace se vrátí k předchozímu modelu.",
+        "errors": {
+          "busy": "Model se stále načítá, takže zkušební režim Cohere Nano nebyl změněn. Zkuste to za chvíli znovu.",
+          "noModel": "Zkušební režim Cohere Nano je vypnutý, ale nepodařilo se vybrat jiný model. Vyberte nebo stáhněte jiný model.",
+          "failed": "Zkušební režim Cohere Nano nelze změnit: {{error}}"
+        }
       },
       "updateChecks": {
         "label": "Kontrolovat aktualizace",

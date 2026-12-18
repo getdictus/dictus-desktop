@@ -2,7 +2,10 @@
 // This file is copied over transcription.rs during CI tests.
 // Existing tests don't exercise transcription, so this is safe.
 
+pub use crate::managers::loading_slot::LoadingGuard;
+use crate::managers::loading_slot::LoadingSlot;
 use crate::managers::model::ModelManager;
+use crate::managers::nano_trial::TrialChange;
 use anyhow::Result;
 use serde::Serialize;
 use specta::Type;
@@ -17,19 +20,18 @@ pub struct ModelStateEvent {
     pub error: Option<String>,
 }
 
-/// RAII guard that is a no-op in the mock — mirrors the real `LoadingGuard`.
-pub struct LoadingGuard;
-
 #[derive(Clone)]
 pub struct TranscriptionManager {
     #[allow(dead_code)]
     app_handle: AppHandle,
+    loading: Arc<LoadingSlot>,
 }
 
 impl TranscriptionManager {
     pub fn new(app_handle: &AppHandle, _model_manager: Arc<ModelManager>) -> Result<Self> {
         Ok(Self {
             app_handle: app_handle.clone(),
+            loading: LoadingSlot::new(),
         })
     }
 
@@ -38,7 +40,15 @@ impl TranscriptionManager {
     }
 
     pub fn try_start_loading(&self) -> Option<LoadingGuard> {
-        Some(LoadingGuard)
+        self.loading.try_take()
+    }
+
+    pub fn loading_slot(&self) -> &Arc<LoadingSlot> {
+        &self.loading
+    }
+
+    pub fn evict_cohere_nano_after(&self, _change: &TrialChange) -> bool {
+        false
     }
 
     pub fn unload_model(&self) -> Result<()> {
