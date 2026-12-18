@@ -365,8 +365,11 @@ const RecordingOverlay: React.FC = () => {
   const errorTextKey = ERROR_TEXT_KEYS[state];
 
   return (
-    <div dir={direction} style={{ display: "flex", alignItems: "center" }}>
-      <div className={`recording-overlay ${isVisible ? "fade-in" : ""}`}>
+    <div
+      dir={direction}
+      className={`overlay-shell ${isVisible ? "fade-in" : ""}`}
+    >
+      <div className="recording-overlay">
         <div className="overlay-middle">
           {(state === "recording" ||
             state === "transcribing" ||
