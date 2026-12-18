@@ -1,0 +1,5 @@
+# Opacity of a dark patch of the pill and of the circle, per 30 fps frame (fade.py). Times are from the start of each recording.
+before-x.mp4: frames=120 pill fade starts 1767 ms gone 2000 ms | circle fade starts 2833 ms gone 2833 ms | gap gone 833 ms
+after-x.mp4: frames=120 pill fade starts 1767 ms gone 2000 ms | circle fade starts 1767 ms gone 2000 ms | gap gone 0 ms
+before-cli-cancel.mp4: frames=120 pill fade starts 1367 ms gone 1600 ms | circle fade starts 2433 ms gone 2433 ms | gap gone 833 ms
+after-cli-cancel.mp4: frames=120 pill fade starts 1333 ms gone 1600 ms | circle fade starts 1333 ms gone 1567 ms | gap gone -33 ms
