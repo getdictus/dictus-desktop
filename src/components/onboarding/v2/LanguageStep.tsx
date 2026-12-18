@@ -2,7 +2,7 @@ import React, { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../ui/Button";
 import { Dropdown } from "../../ui/Dropdown";
-import { StepFrame } from "./StepFrame";
+import { BackLink, StepFrame } from "./StepFrame";
 import { DICTATION_LANGUAGES, languageName } from "./languages";
 
 interface LanguageStepProps {
@@ -33,19 +33,15 @@ export const LanguageStep: React.FC<LanguageStepProps> = ({
       position={2}
       title={t("language.title")}
       body={t("language.body")}
-      actions={
-        <>
-          <Button variant="ghost" size="lg" onClick={onBack}>
-            {t("back")}
-          </Button>
-          <Button size="lg" onClick={onNext}>
-            {t("continue")}
-          </Button>
-        </>
+      action={
+        <Button size="lg" onClick={onNext}>
+          {t("continue")}
+        </Button>
       }
+      secondary={<BackLink onClick={onBack} />}
     >
       <Dropdown
-        className="w-full"
+        className="w-full max-w-xs mx-auto [&>button]:w-full"
         options={options}
         selectedValue={language}
         onSelect={onChange}

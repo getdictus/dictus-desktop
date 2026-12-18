@@ -77,6 +77,31 @@ test("the onboarding flag switch is named by its label", async ({ page }) => {
   await page.getByRole("button", { name: "Close preview" }).click();
   const flag = page.getByRole("checkbox", { name: "New onboarding (5 steps)" });
   await expect(flag).toBeChecked();
-  await flag.uncheck();
+  // The input is visually hidden under the drawn track, as for a user.
+  await flag.uncheck({ force: true });
   await expect(page.getByRole("button", { name: "Open" })).toHaveCount(0);
+});
+
+test("the main button is centred and keeps its width from one step to the next", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 680, height: 570 });
+  const box = async (name: string) => {
+    const b = await page.getByRole("button", { name }).boundingBox();
+    expect(b, name).not.toBeNull();
+    return b!;
+  };
+  const centreOffset = (b: { x: number; width: number }) =>
+    Math.abs(b.x + b.width / 2 - 340);
+
+  const start = await box("Get started");
+  expect(centreOffset(start)).toBeLessThanOrEqual(1);
+
+  await page.getByRole("button", { name: "Get started" }).click();
+  const next = await box("Continue");
+  const back = await box("Back");
+  expect(centreOffset(next)).toBeLessThanOrEqual(1);
+  expect(Math.abs(next.width - start.width)).toBeLessThanOrEqual(1);
+  expect(centreOffset(back)).toBeLessThanOrEqual(1);
+  expect(back.y).toBeGreaterThan(next.y + next.height);
 });

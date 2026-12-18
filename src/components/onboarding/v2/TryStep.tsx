@@ -79,13 +79,13 @@ export const TryStep: React.FC<{ onNext: () => void }> = ({ onNext }) => {
             ? t("try.pushToTalk", { shortcut })
             : t("try.toggle", { shortcut })
       }
-      actions={
+      action={
         text ? (
           <Button size="lg" onClick={onNext} autoFocus>
             {t("continue")}
           </Button>
         ) : (
-          <Button variant="ghost" size="lg" onClick={onNext}>
+          <Button variant="secondary" size="lg" onClick={onNext}>
             {t("try.skip")}
           </Button>
         )
@@ -95,7 +95,7 @@ export const TryStep: React.FC<{ onNext: () => void }> = ({ onNext }) => {
         <>
           <div
             aria-live="polite"
-            className={`min-h-32 w-full rounded-lg border-2 p-4 text-start transition-colors select-text ${
+            className={`min-h-32 w-full rounded-lg border-2 p-4 flex items-center justify-center text-center transition-colors select-text ${
               text
                 ? "border-emerald-500/50 bg-emerald-500/5 text-text"
                 : "border-dashed border-mid-gray/30 text-text/40"
@@ -108,12 +108,12 @@ export const TryStep: React.FC<{ onNext: () => void }> = ({ onNext }) => {
             )}
           </div>
           {text ? (
-            <div className="flex items-center gap-2 text-emerald-400 text-sm">
+            <div className="flex items-center justify-center gap-2 text-emerald-400 text-sm">
               <Check className="w-4 h-4" />
               {t("try.success")}
             </div>
           ) : (
-            <div className="flex items-center gap-2 text-text/50 text-xs">
+            <div className="flex items-center justify-center gap-2 text-text/50 text-xs">
               <ShieldCheck className="w-4 h-4 shrink-0" />
               {t("try.safeNote")}
             </div>

@@ -10,7 +10,7 @@ export const WelcomeStep: React.FC<{ onNext: () => void }> = ({ onNext }) => {
       position={1}
       title={t("welcome.title")}
       body={t("welcome.body")}
-      actions={
+      action={
         <Button size="lg" onClick={onNext} autoFocus>
           {t("welcome.start")}
         </Button>

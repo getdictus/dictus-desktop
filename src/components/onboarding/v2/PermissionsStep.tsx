@@ -187,19 +187,19 @@ export const PermissionsStep: React.FC<PermissionsStepProps> = ({
           ? t("permissions.title")
           : t("permissions.titleNone")
       }
-      actions={
-        <>
-          {!canContinue && (
-            <span className="text-xs text-text/50 me-auto">
-              {allGranted
-                ? t("permissions.waitingForModel")
-                : t("permissions.waitingForPermissions")}
-            </span>
-          )}
-          <Button size="lg" onClick={onNext} disabled={!canContinue}>
-            {t("continue")}
-          </Button>
-        </>
+      action={
+        <Button size="lg" onClick={onNext} disabled={!canContinue}>
+          {t("continue")}
+        </Button>
+      }
+      secondary={
+        !canContinue && (
+          <span className="text-xs text-text/50">
+            {allGranted
+              ? t("permissions.waitingForModel")
+              : t("permissions.waitingForPermissions")}
+          </span>
+        )
       }
     >
       {model && (

@@ -4,6 +4,7 @@
 import React, { useState } from "react";
 import ReactDOM from "react-dom/client";
 import { mockIPC } from "@tauri-apps/api/mocks";
+import "@/App.css";
 import "@/i18n";
 import { TryStep } from "@/components/onboarding/v2/TryStep";
 import { OnboardingV2Settings } from "@/components/settings/debug/OnboardingV2Settings";

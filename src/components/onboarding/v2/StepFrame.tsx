@@ -10,20 +10,30 @@ interface StepFrameProps {
   title: string;
   body?: string;
   children?: React.ReactNode;
-  /** Buttons, right-aligned at the bottom. */
-  actions: React.ReactNode;
+  /** The step's one main button. It takes the width of the action column. */
+  action: React.ReactNode;
+  /** A discreet line under the button: a BackLink, or a short status. */
+  secondary?: React.ReactNode;
 }
 
+/**
+ * Every step shares one layout: the logo and the progress dots stay at the
+ * top, and the text, the step's control and its button form a single centred
+ * column in the space below. The line under the button keeps its height when
+ * empty, so the button sits at the same distance from the column's end on
+ * every step.
+ */
 export const StepFrame: React.FC<StepFrameProps> = ({
   position,
   title,
   body,
   children,
-  actions,
+  action,
+  secondary,
 }) => {
   const { t } = useTranslation("onboarding");
   return (
-    <div className="h-full w-full flex flex-col items-center px-6 py-5 gap-4 overflow-y-auto">
+    <div className="h-full w-full flex flex-col items-center pt-8 pb-4">
       <div className="flex flex-col items-center gap-3 shrink-0">
         <DictusLogo width={120} />
         <div
@@ -52,17 +62,39 @@ export const StepFrame: React.FC<StepFrameProps> = ({
         </div>
       </div>
 
-      <div className="w-full max-w-md flex-1 flex flex-col gap-5">
-        <div className="text-center flex flex-col gap-2">
-          <h1 className="text-lg font-semibold text-text">{title}</h1>
-          {body && <p className="text-text/70">{body}</p>}
+      <div className="w-full flex-1 min-h-0 flex flex-col justify-center gap-8 py-6">
+        {/* Full width, so a scrollbar sits at the window edge and the column stays centred. */}
+        <div className="min-h-0 overflow-y-auto">
+          <div className="mx-auto w-full max-w-lg px-6 py-1 flex flex-col gap-5">
+            <div className="text-center flex flex-col gap-2">
+              <h1 className="text-lg font-semibold text-text">{title}</h1>
+              {body && <p className="text-text/70">{body}</p>}
+            </div>
+            {children}
+          </div>
         </div>
-        {children}
-      </div>
 
-      <div className="w-full max-w-md flex items-center justify-end gap-2 shrink-0">
-        {actions}
+        <div className="shrink-0 px-6 flex flex-col items-center gap-2">
+          <div className="w-full max-w-xs flex flex-col *:w-full">{action}</div>
+          <div className="min-h-6 flex items-center justify-center text-center">
+            {secondary}
+          </div>
+        </div>
       </div>
     </div>
+  );
+};
+
+/** The Back control of a step: a quiet text link under the main button. */
+export const BackLink: React.FC<{ onClick: () => void }> = ({ onClick }) => {
+  const { t } = useTranslation("onboarding");
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="px-2 text-sm text-text/60 rounded hover:text-text hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-logo-primary cursor-pointer"
+    >
+      {t("back")}
+    </button>
   );
 };

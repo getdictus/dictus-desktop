@@ -12,7 +12,7 @@ export const DoneStep: React.FC<{ onFinish: () => void }> = ({ onFinish }) => {
       position={5}
       title={t("done.title")}
       body={t("done.body")}
-      actions={
+      action={
         <Button size="lg" onClick={onFinish} autoFocus>
           {t("done.finish")}
         </Button>
