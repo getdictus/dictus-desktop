@@ -755,6 +755,17 @@ fn empty_recording_notice(cause: EmptyCapture) -> Option<(&'static str, OverlayE
     }
 }
 
+/// What a dictation tells the user when the engine hears no words in the audio
+/// the VAD kept. On a real microphone, a click, the start sound or room noise
+/// can pass the VAD, so the capture is not empty, yet nothing is pasted.
+fn empty_transcription_notice(
+    transcription: &str,
+    cause: EmptyCapture,
+) -> Option<(&'static str, OverlayError)> {
+    let _ = (transcription, cause);
+    None
+}
+
 /// Shared async transcription pipeline spawned by both `TranscribeAction::stop`
 /// and `SmartModeAction::stop`.
 ///
@@ -868,6 +879,8 @@ fn spawn_transcription_task(
                             transcription_time.elapsed(),
                             transcription.chars().count()
                         );
+                        let empty_notice =
+                            empty_transcription_notice(&transcription, stats.empty_cause());
 
                         if post_process {
                             show_processing_overlay(&ah);
@@ -898,7 +911,23 @@ fn spawn_transcription_task(
                         }
 
                         if processed.final_text.is_empty() {
-                            utils::hide_recording_overlay(&ah);
+                            match empty_notice {
+                                Some((error_type, overlay_error)) => {
+                                    warn!(
+                                        "Transcription heard no words ({:?}: {stats}); nothing to paste",
+                                        stats.empty_cause()
+                                    );
+                                    let _ = ah.emit(
+                                        "recording-error",
+                                        RecordingErrorEvent {
+                                            error_type: error_type.to_string(),
+                                            detail: None,
+                                        },
+                                    );
+                                    flash_error_overlay(&ah, overlay_error);
+                                }
+                                None => utils::hide_recording_overlay(&ah),
+                            }
                             change_tray_icon(&ah, TrayIconState::Idle);
                         } else {
                             let ah_clone = ah.clone();
@@ -1217,6 +1246,37 @@ mod actions_tests {
             empty_recording_notice(EmptyCapture::NoSpeech),
             Some(("no_speech_detected", OverlayError::NoSpeechDetected))
         );
+    }
+
+    // #112 on macOS: noise or a click passed the VAD, the engine heard no
+    // words, and the pill vanished without a message.
+    #[test]
+    fn transcription_without_words_says_no_speech_was_detected() {
+        assert_eq!(
+            empty_transcription_notice("", EmptyCapture::NoSpeech),
+            Some(("no_speech_detected", OverlayError::NoSpeechDetected))
+        );
+        assert_eq!(
+            empty_transcription_notice("  ", EmptyCapture::NoSpeech),
+            Some(("no_speech_detected", OverlayError::NoSpeechDetected))
+        );
+    }
+
+    #[test]
+    fn transcription_without_words_on_a_silent_microphone_says_no_audio() {
+        assert_eq!(
+            empty_transcription_notice("", EmptyCapture::Silence),
+            Some(("no_audio_captured", OverlayError::NoAudioCaptured))
+        );
+    }
+
+    #[test]
+    fn transcription_with_words_or_after_a_tap_stays_silent() {
+        assert_eq!(
+            empty_transcription_notice("Bonjour", EmptyCapture::NoSpeech),
+            None
+        );
+        assert_eq!(empty_transcription_notice("", EmptyCapture::TooShort), None);
     }
 
     #[test]
