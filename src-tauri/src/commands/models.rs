@@ -108,66 +108,57 @@ fn switch_active_model_with_slot(
         return Err(format!("Model not downloaded: {}", model_id));
     }
 
-    let settings = get_settings(app);
-    let unload_timeout = settings.model_unload_timeout;
-    let old_model = settings.selected_model.clone();
-    let old_record = settings.model_before_cohere_nano.clone();
+    let unload_timeout = get_settings(app).model_unload_timeout;
 
     // Persist the new selection early so the frontend sees the correct model
     // when it reacts to events emitted by load_model.
-    let mut settings = settings;
-    nano_trial::select_model(&mut settings, model_id);
-
-    // Reset language to auto if the new model doesn't support the currently selected language.
-    // This prevents stale language settings from causing errors (e.g. Canary receiving zh-Hans)
-    // and stops downstream processing (e.g. OpenCC) from running on an irrelevant language.
-    if settings.selected_language != "auto"
-        && !model_info.supported_languages.is_empty()
-        && !model_info
-            .supported_languages
-            .contains(&settings.selected_language)
-    {
-        log::info!(
-            "Resetting language from '{}' to 'auto' (not supported by {})",
-            settings.selected_language,
-            model_id
-        );
-        settings.selected_language = "auto".to_string();
-    }
-
-    write_settings(app, settings);
-
-    // Skip eager loading if unload is set to "Immediately" — the model
-    // will be loaded on-demand during the next transcription.
-    if unload_timeout == ModelUnloadTimeout::Immediately {
-        // Notify frontend — load_model won't be called so no events
-        // would otherwise be emitted.
-        let _ = app.emit(
-            "model-state-changed",
-            ModelStateEvent {
-                event_type: "selection_changed".to_string(),
-                model_id: Some(model_id.to_string()),
-                model_name: Some(model_info.name.clone()),
-                error: None,
-            },
-        );
-        log::info!(
-            "Model selection changed to {} (not loading — unload set to Immediately).",
-            model_id
-        );
-        return Ok(());
-    }
-
-    // Load the model. On failure, revert the persisted selection.
-    if let Err(e) = transcription_manager.load_model(model_id) {
-        let mut settings = get_settings(app);
-        settings.selected_model = old_model;
-        settings.model_before_cohere_nano = old_record;
-        write_settings(app, settings);
-        return Err(e.to_string());
-    }
-
-    Ok(())
+    nano_trial::select_then_load(
+        &AppStore(app),
+        model_id,
+        |settings| {
+            // Reset language to auto if the new model doesn't support the currently selected language.
+            // This prevents stale language settings from causing errors (e.g. Canary receiving zh-Hans)
+            // and stops downstream processing (e.g. OpenCC) from running on an irrelevant language.
+            if settings.selected_language != "auto"
+                && !model_info.supported_languages.is_empty()
+                && !model_info
+                    .supported_languages
+                    .contains(&settings.selected_language)
+            {
+                log::info!(
+                    "Resetting language from '{}' to 'auto' (not supported by {})",
+                    settings.selected_language,
+                    model_id
+                );
+                settings.selected_language = "auto".to_string();
+            }
+        },
+        || {
+            // Skip eager loading if unload is set to "Immediately" — the model
+            // will be loaded on-demand during the next transcription.
+            if unload_timeout == ModelUnloadTimeout::Immediately {
+                // Notify frontend — load_model won't be called so no events
+                // would otherwise be emitted.
+                let _ = app.emit(
+                    "model-state-changed",
+                    ModelStateEvent {
+                        event_type: "selection_changed".to_string(),
+                        model_id: Some(model_id.to_string()),
+                        model_name: Some(model_info.name.clone()),
+                        error: None,
+                    },
+                );
+                log::info!(
+                    "Model selection changed to {} (not loading — unload set to Immediately).",
+                    model_id
+                );
+                return Ok(());
+            }
+            transcription_manager
+                .load_model(model_id)
+                .map_err(|e| e.to_string())
+        },
+    )
 }
 
 #[tauri::command]
