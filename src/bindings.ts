@@ -1022,6 +1022,30 @@ async isLaptop() : Promise<Result<boolean, string>> {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+async startMeetingRecording() : Promise<Result<MeetingStatus, MeetingError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("start_meeting_recording") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async stopMeetingRecording() : Promise<Result<MeetingStatus, MeetingError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("stop_meeting_recording") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async meetingRecordingStatus() : Promise<Result<MeetingStatus, MeetingError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("meeting_recording_status") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -1179,6 +1203,29 @@ export type LlmDownloadProgress = { model_id: string; downloaded: number; total:
  */
 export type LlmModelInfo = { id: string; name: string; description: string; filename: string; url: string | null; sha256: string | null; size_mb: number; is_downloaded: boolean; is_downloading: boolean; partial_size: number; is_custom: boolean; is_recommended: boolean }
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "error"
+/**
+ * Why a meeting recording could not start. The frontend shows each kind in the user's language.
+ */
+export type MeetingError = { kind: "already_recording" } | { kind: "low_disk_space"; available_mb: number; required_mb: number } | { kind: "no_device"; track: Track } | 
+/**
+ * Opening the device did not return in time. On macOS this is what an unanswered
+ * Microphone or System Audio Recording prompt looks like.
+ */
+{ kind: "open_timed_out"; track: Track; seconds: number } | { kind: "open_failed"; track: Track; message: string } | { kind: "io"; message: string }
+export type MeetingReport = { folder: string; 
+/**
+ * Wall time since both tracks started.
+ */
+elapsed_ms: number; me: TrackReport; others: TrackReport }
+export type MeetingStatus = 
+/**
+ * `last` is the recording that finished most recently in this run of the app.
+ */
+{ state: "idle"; last: MeetingReport | null } | 
+/**
+ * Waiting for both devices to open (and, on macOS, for permission prompts).
+ */
+{ state: "opening" } | { state: "recording"; report: MeetingReport }
 export type ModelInfo = { id: string; name: string; description: string; filename: string; url: string | null; sha256: string | null; size_mb: number; is_downloaded: boolean; is_downloading: boolean; partial_size: number; is_directory: boolean; engine_type: EngineType; accuracy_score: number; speed_score: number; supports_translation: boolean; is_recommended: boolean; supported_languages: string[]; supports_language_selection: boolean; is_custom: boolean }
 export type ModelLoadStatus = { is_loaded: boolean; current_model: string | null }
 export type ModelUnloadTimeout = "never" | "immediately" | "min_2" | "min_5" | "min_10" | "min_15" | "hour_1" | "sec_15"
@@ -1199,6 +1246,30 @@ export type SmartModeKind = "rewrite" | "translation"
  */
 export type SoundTheme = "bois" | "synthe" | "minimal" | "marimba" | "pop" | "custom"
 export type TargetLanguage = { code: string; label: string }
+export type Track = 
+/**
+ * The default microphone.
+ */
+"me" | 
+/**
+ * What the computer plays on its default output.
+ */
+"others"
+export type TrackReport = { device: string; device_rate: number; 
+/**
+ * Peak level since the previous status, from 0 to 1.
+ */
+level: number; 
+/**
+ * Audio on disk for this track.
+ */
+written_ms: number; 
+/**
+ * Silence inserted where the device delivered no audio, not counting the silence before a
+ * device's first sound. On Windows this includes stretches where nothing played, because
+ * loopback then delivers nothing.
+ */
+lost_ms: number; stream_errors: number; error: string | null }
 export type TypingTool = "auto" | "wtype" | "kwtype" | "dotool" | "ydotool" | "xdotool"
 export type WhisperAcceleratorSetting = "auto" | "cpu" | "gpu"
 export type WindowsMicrophonePermissionStatus = { supported: boolean; overall_access: PermissionAccess; device_access: PermissionAccess; app_access: PermissionAccess; desktop_app_access: PermissionAccess }

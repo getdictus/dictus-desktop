@@ -18,6 +18,7 @@ The desktop's way to dictate: a global shortcut (default Ctrl+Space on Linux and
 - `dictation.paste` _(desktop-only)_: « Paste Method », « Typing Tool » (shown for Direct only), « Clipboard Handling », « Auto Submit » in Advanced → Output. A new install pastes with « Clipboard (Shift+Insert) » on X11 (#95), with « Direct » on Wayland, with Ctrl+V/Cmd+V on Windows and macOS; a stored method is never changed. — present
 - `dictation.cli` _(desktop-only)_: `--toggle-transcription`, `--toggle-post-process`, `--cancel` on a running instance. — present
 - `dictation.transcribe` _(desktop-only)_: the recording goes through VAD and the active model, the text lands in History. — present
+- `dictation.spoken-punctuation` _(desktop-only)_: dictated cues become marks in every transcript, with no LLM and no setting (#26). French: « virgule », « point », « point d'interrogation », « point d'exclamation », « point-virgule », « retour à la ligne » / « à la ligne » / « nouvelle ligne », « nouveau paragraphe », « point à la ligne ». At the start of a sentence, the unaccented « A la ligne » that Whisper writes counts too; elsewhere « a la ligne » is the verb and stays. English: comma, period, full stop, question mark, exclamation mark/point, semicolon, new line, new paragraph. A cue right after an article, a number or a noun modifier stays a word (« un point de vue », « a period of time »). No colon, no parentheses. The rule table is the test table in `src-tauri/src/spoken_punctuation.rs`. — present
 
 ## How to get to it (user POV)
 
@@ -73,4 +74,5 @@ Preconditions: `READY`, then `journey-onboarding.sh` → `PASS` (a model is need
 - Never send the shortcut to a display other than the run's: on Pierre's desktop it would start his real Dictus.
 - Paste needs a target window under the pointer: `journey-paste.sh` opens an xterm and a zenity entry on the run's display. The Dictus window itself has no focused field.
 - In the private PipeWire a second capture stream stays in `AudioRecorder::open` until `mic.py link` connects it (no session manager). `journey-paste.sh` links the next recording too; without that, `Recording started` never comes.
+- Spoken punctuation runs on every transcript, corpus clips included: a clip that says « virgule » or « point » outside a noun group now gets a mark where its reference text has the word, which moves its WER. Read such a change against the rule table before calling it a regression.
 - Pipe `xclip -i` to `/dev/null`: it forks a server that keeps the caller's stdout open until the display dies.

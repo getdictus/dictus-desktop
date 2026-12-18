@@ -614,7 +614,16 @@ impl TranscriptionManager {
             translation_note
         );
 
-        let final_result = filtered_result;
+        let final_result = crate::spoken_punctuation::apply(
+            &filtered_result,
+            &validated_language,
+            output_is_translated(
+                settings.translate_to_english,
+                self.model_manager
+                    .get_model_info(&settings.selected_model)
+                    .map(|info| info.supports_translation),
+            ),
+        );
 
         if final_result.is_empty() {
             info!("Transcription result is empty");
@@ -630,6 +639,13 @@ impl TranscriptionManager {
 
         Ok(final_result)
     }
+}
+
+/// Whether the transcript came out in English because of "Translate to English".
+/// The stored flag outlives a switch to a model that cannot translate (Turbo,
+/// Parakeet, Cohere...), whose output stays in the spoken language.
+fn output_is_translated(translate_setting: bool, model_supports_translation: Option<bool>) -> bool {
+    translate_setting && model_supports_translation == Some(true)
 }
 
 impl LoadedEngine {
@@ -906,5 +922,21 @@ impl Drop for TranscriptionManager {
                 debug!("Idle watcher thread joined successfully");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::output_is_translated;
+
+    #[test]
+    fn only_a_translating_model_turns_the_output_english() {
+        assert!(output_is_translated(true, Some(true)));
+        assert!(
+            !output_is_translated(true, Some(false)),
+            "Turbo, Parakeet, Cohere keep the spoken language"
+        );
+        assert!(!output_is_translated(true, None), "unknown model");
+        assert!(!output_is_translated(false, Some(true)), "setting off");
     }
 }
