@@ -4,7 +4,7 @@ use crate::audio_feedback::{self, play_feedback_sound, SoundType};
 use crate::audio_toolkit::{
     is_microphone_access_denied, is_no_input_device_error, CapturedAudio, EmptyCapture,
 };
-use crate::managers::audio::AudioRecordingManager;
+use crate::managers::audio::{AudioRecordingManager, MuteSessionConfig};
 use crate::managers::history::HistoryManager;
 use crate::managers::transcription::TranscriptionManager;
 use crate::settings::{get_settings, AppSettings, APPLE_INTELLIGENCE_PROVIDER_ID};
@@ -43,13 +43,156 @@ impl Drop for FinishGuard {
     }
 }
 
-/// A cancelled dictation leaves nothing behind, as a cancel during recording
-/// does: its recording is deleted and no History entry is written.
-fn discard_cancelled_recording(wav_saved: bool, wav_path: &std::path::Path) {
-    if wav_saved {
-        if let Err(e) = std::fs::remove_file(wav_path) {
-            warn!("Failed to delete the cancelled recording: {}", e);
+/// Monotonic nonce so every staged temporary WAV file gets a unique name,
+/// even when multiple dictations finish within the same second.
+static NEXT_WAV_NONCE: AtomicU64 = AtomicU64::new(0);
+
+/// A WAV staged in a uniquely owned temporary file inside `recordings_dir`.
+///
+/// The temporary file is removed automatically on `Drop` if it is never
+/// published — including when writing or verification fails partway through,
+/// when cancellation wins, or when a task panics. Only [`publish`] moves it
+/// under a unique final `dictus-<ts>[-<n>].wav` name after the commit point.
+struct StagedWav {
+    dir: std::path::PathBuf,
+    temp_path: Option<std::path::PathBuf>,
+    timestamp_secs: i64,
+    verified: bool,
+}
+
+impl StagedWav {
+    fn empty(dir: std::path::PathBuf, timestamp_secs: i64) -> Self {
+        Self {
+            dir,
+            temp_path: None,
+            timestamp_secs,
+            verified: false,
         }
+    }
+
+    fn stage(dir: &std::path::Path, timestamp_secs: i64, samples: &[f32]) -> Self {
+        let sample_count = samples.len();
+        Self::stage_with(dir, timestamp_secs, |path| {
+            crate::audio_toolkit::save_wav_file(path, samples)
+                .map_err(|e| format!("Failed to save WAV file: {e}"))?;
+            crate::audio_toolkit::verify_wav_file(path, sample_count)
+                .map_err(|e| format!("WAV verification failed: {e}"))
+        })
+    }
+
+    fn stage_with(
+        dir: &std::path::Path,
+        timestamp_secs: i64,
+        write_and_verify: impl FnOnce(&std::path::Path) -> Result<(), String>,
+    ) -> Self {
+        let pid = std::process::id();
+        let temp_path = loop {
+            let nonce = NEXT_WAV_NONCE.fetch_add(1, Ordering::Relaxed);
+            let candidate = dir.join(format!(".dictus-tmp-{timestamp_secs}-{pid}-{nonce}.wav"));
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&candidate)
+            {
+                Ok(_) => break candidate,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => {
+                    error!("Failed to allocate staged WAV file: {}", e);
+                    return Self::empty(dir.to_path_buf(), timestamp_secs);
+                }
+            }
+        };
+
+        // Construct the RAII guard *before* writing so partial writes or panics
+        // always clean up the temporary file on drop.
+        let mut staged = Self {
+            dir: dir.to_path_buf(),
+            temp_path: Some(temp_path),
+            timestamp_secs,
+            verified: false,
+        };
+
+        let result = write_and_verify(staged.temp_path.as_deref().unwrap());
+        match result {
+            Ok(()) => {
+                staged.verified = true;
+            }
+            Err(e) => {
+                error!("{}", e);
+                staged.cleanup_temp();
+            }
+        }
+        staged
+    }
+
+    fn cleanup_temp(&mut self) {
+        if let Some(path) = self.temp_path.take() {
+            if let Err(e) = std::fs::remove_file(&path) {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    warn!("Failed to delete temporary recording: {}", e);
+                }
+            }
+        }
+    }
+
+    /// Publishes the verified temporary WAV under a unique final filename in
+    /// `recordings_dir`. Never truncates or overwrites an existing recording.
+    fn publish(mut self) -> Option<String> {
+        if !self.verified {
+            self.cleanup_temp();
+            return None;
+        }
+        let temp_path = self.temp_path.take()?;
+        let mut suffix: u64 = 0;
+        loop {
+            let file_name = if suffix == 0 {
+                format!("dictus-{}.wav", self.timestamp_secs)
+            } else {
+                format!("dictus-{}-{}.wav", self.timestamp_secs, suffix)
+            };
+            let final_path = self.dir.join(&file_name);
+            // `hard_link` atomically refuses to overwrite an existing file on
+            // macOS, Linux, and Windows.
+            match std::fs::hard_link(&temp_path, &final_path) {
+                Ok(()) => {
+                    if let Err(e) = std::fs::remove_file(&temp_path) {
+                        if e.kind() != std::io::ErrorKind::NotFound {
+                            warn!("Failed to remove staged WAV link: {}", e);
+                        }
+                    }
+                    return Some(file_name);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    suffix += 1;
+                    continue;
+                }
+                Err(_) => {
+                    // Fallback for filesystems without hard links (e.g. FAT/FUSE).
+                    if final_path.exists() {
+                        suffix += 1;
+                        continue;
+                    }
+                    match std::fs::rename(&temp_path, &final_path) {
+                        Ok(()) => return Some(file_name),
+                        Err(e) => {
+                            error!("Failed to publish staged WAV file: {}", e);
+                            self.temp_path = Some(temp_path);
+                            return None;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn discard(mut self) {
+        self.cleanup_temp();
+    }
+}
+
+impl Drop for StagedWav {
+    fn drop(&mut self) {
+        self.cleanup_temp();
     }
 }
 
@@ -70,11 +213,18 @@ fn transition_to_processing_overlay(
     }
 }
 
-/// Whether the End feedback cue should play for a paste outcome (#137).
+/// Whether the End feedback cue should play for a paste report (#137, #143).
 /// Only an actual insertion plays the cue (`PasteMethod::None`, including
-/// clipboard-only, and paste errors stay silent).
-fn should_queue_end_sound(paste_result: &Result<utils::PasteOutcome, String>) -> bool {
-    matches!(paste_result, Ok(utils::PasteOutcome::Inserted))
+/// clipboard-only, and insertion errors stay silent); follow-up errors after a
+/// successful insertion still count as inserted.
+fn should_queue_end_sound(paste_result: &Result<utils::PasteReport, String>) -> bool {
+    matches!(
+        paste_result,
+        Ok(utils::PasteReport {
+            outcome: utils::PasteOutcome::Inserted,
+            ..
+        })
+    )
 }
 
 /// Single commit point helper: hands `payload` exclusively to `on_commit` if
@@ -94,23 +244,39 @@ fn commit_or_discard_with<T>(
     }
 }
 
-#[cfg(test)]
-fn commit_or_discard(
-    token: &CancelToken,
-    on_commit: impl FnOnce(),
-    on_discard: impl FnOnce(),
-) -> bool {
-    commit_or_discard_with(token, (), |()| on_commit(), |()| on_discard())
+/// Dispatches `payload` to the paste executor (`dispatch`). If `dispatch`
+/// rejects the job (for example, the Linux paste thread failed to start or
+/// `run_on_main_thread` failed), recovers `payload` from the shared slot and
+/// calls `on_dispatch_failed` so the caller applies the same commit/discard
+/// decision instead of losing History or leaking the staged WAV.
+fn dispatch_paste_or_recover<P, E>(
+    payload: P,
+    dispatch: impl FnOnce(Box<dyn FnOnce() + Send>) -> Result<(), E>,
+    run_job: impl FnOnce(P) + Send + 'static,
+    on_dispatch_failed: impl FnOnce(P, E),
+) where
+    P: Send + 'static,
+{
+    let slot = Arc::new(Mutex::new(Some(payload)));
+    let job_slot = Arc::clone(&slot);
+    let job: Box<dyn FnOnce() + Send> = Box::new(move || {
+        if let Some(payload) = job_slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            run_job(payload);
+        }
+    });
+    if let Err(err) = dispatch(job) {
+        if let Some(payload) = slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            on_dispatch_failed(payload, err);
+        }
+    }
 }
 
-/// History entry and WAV file awaiting the single cancel / commit decision.
-/// Persisted only if commit wins; otherwise the WAV is removed and nothing is
-/// written to History (#137).
+/// History entry and staged WAV awaiting the single cancel / commit decision.
+/// Published and persisted only if commit wins; otherwise the temporary WAV is
+/// removed and nothing is written to History (#137, #143).
 struct PendingHistory {
     hm: Arc<HistoryManager>,
-    wav_saved: bool,
-    wav_path: std::path::PathBuf,
-    file_name: String,
+    staged_wav: StagedWav,
     transcription: String,
     post_process: bool,
     post_processed_text: Option<String>,
@@ -120,9 +286,9 @@ struct PendingHistory {
 
 impl PendingHistory {
     fn save(self) {
-        if self.wav_saved {
+        if let Some(file_name) = self.staged_wav.publish() {
             if let Err(err) = self.hm.save_entry(
-                self.file_name,
+                file_name,
                 self.transcription,
                 self.post_process,
                 self.post_processed_text,
@@ -137,7 +303,7 @@ impl PendingHistory {
     }
 
     fn discard(self) {
-        discard_cancelled_recording(self.wav_saved, &self.wav_path);
+        self.staged_wav.discard();
     }
 }
 
@@ -149,7 +315,7 @@ static RECORDING_SESSION: AtomicU64 = AtomicU64::new(0);
 /// recording's start waits on the main thread (the tray icon update), so a
 /// paste typed there kept the microphone closed until it ended (#95).
 #[cfg(target_os = "linux")]
-fn queue_paste(job: impl FnOnce() + Send + 'static) {
+fn queue_paste(job: Box<dyn FnOnce() + Send>) -> Result<(), &'static str> {
     type Job = Box<dyn FnOnce() + Send>;
     static QUEUE: std::sync::OnceLock<std::sync::mpsc::Sender<Job>> = std::sync::OnceLock::new();
     let queue = QUEUE.get_or_init(|| {
@@ -168,9 +334,7 @@ fn queue_paste(job: impl FnOnce() + Send + 'static) {
         }
         tx
     });
-    if queue.send(Box::new(job)).is_err() {
-        error!("Paste thread is not running; the text was not pasted");
-    }
+    queue.send(job).map_err(|_| "paste thread is not running")
 }
 
 // Shortcut Action Trait
@@ -872,11 +1036,11 @@ impl ShortcutAction for TranscribeAction {
         // (`silence_input_for`, installed before the cue is queued to the
         // mixer), so the sound never reaches the transcription.
         let settings = get_settings(app);
-        rm.begin_mute_session(
-            session,
-            settings.mute_while_recording,
-            settings.audio_feedback,
-        );
+        let mute_cfg = MuteSessionConfig {
+            session_id: session,
+            mute_enabled: settings.mute_while_recording,
+            wait_for_sound: settings.audio_feedback,
+        };
         let start_id = begin_start_feedback();
         if settings.audio_feedback {
             let app_clone = app.clone();
@@ -930,10 +1094,9 @@ impl ShortcutAction for TranscribeAction {
 
         let mut recording_error: Option<String> = None;
         let recording_start_time = Instant::now();
-        match rm.try_start_recording(&binding_id) {
+        match rm.try_start_recording(&binding_id, mute_cfg) {
             Ok(()) => {
                 debug!("Recording started in {:?}", recording_start_time.elapsed());
-                rm.mark_stream_ready_for_mute(session);
             }
             Err(e) => {
                 debug!("Failed to start recording: {}", e);
@@ -1122,47 +1285,35 @@ fn spawn_transcription_task(
                 }
                 change_tray_icon(&ah, TrayIconState::Idle);
             } else {
-                // Save WAV concurrently with transcription
+                // Stage WAV into a uniquely owned temporary file concurrently
+                // with transcription; it is published under a unique final name
+                // only after the commit decision, and removed on drop otherwise.
                 let sample_count = samples.len();
-                let file_name = format!("dictus-{}.wav", chrono::Utc::now().timestamp());
-                let wav_path = hm.recordings_dir().join(&file_name);
-                let wav_path_for_verify = wav_path.clone();
+                let timestamp_secs = chrono::Utc::now().timestamp();
+                let recordings_dir = hm.recordings_dir().to_path_buf();
+                let recordings_dir_for_stage = recordings_dir.clone();
                 let samples_for_wav = samples.clone();
                 let wav_handle = tauri::async_runtime::spawn_blocking(move || {
-                    crate::audio_toolkit::save_wav_file(&wav_path, &samples_for_wav)
+                    StagedWav::stage(&recordings_dir_for_stage, timestamp_secs, &samples_for_wav)
                 });
 
-                // Transcribe concurrently with WAV save
+                // Transcribe concurrently with WAV staging
                 let transcription_time = Instant::now();
                 let transcription_result = tm.transcribe(samples);
 
-                // Await WAV save and verify
-                let wav_saved = match wav_handle.await {
-                    Ok(Ok(())) => {
-                        match crate::audio_toolkit::verify_wav_file(
-                            &wav_path_for_verify,
-                            sample_count,
-                        ) {
-                            Ok(()) => true,
-                            Err(e) => {
-                                error!("WAV verification failed: {}", e);
-                                false
-                            }
-                        }
-                    }
-                    Ok(Err(e)) => {
-                        error!("Failed to save WAV file: {}", e);
-                        false
-                    }
+                // Await WAV staging (temp file is cleaned up automatically if
+                // staging failed or panicked).
+                let staged_wav = match wav_handle.await {
+                    Ok(staged) => staged,
                     Err(e) => {
                         error!("WAV save task panicked: {}", e);
-                        false
+                        StagedWav::empty(recordings_dir, timestamp_secs)
                     }
                 };
 
                 if cancel.is_cancelled() {
                     debug!("Dictation cancelled during transcription; discarding the result");
-                    discard_cancelled_recording(wav_saved, &wav_path_for_verify);
+                    staged_wav.discard();
                     return;
                 }
 
@@ -1202,15 +1353,13 @@ fn spawn_transcription_task(
                             debug!(
                                 "Dictation cancelled during post-processing; discarding the result"
                             );
-                            discard_cancelled_recording(wav_saved, &wav_path_for_verify);
+                            staged_wav.discard();
                             return;
                         };
 
                         let pending_history = PendingHistory {
                             hm,
-                            wav_saved,
-                            wav_path: wav_path_for_verify,
-                            file_name,
+                            staged_wav,
                             transcription,
                             post_process,
                             post_processed_text: processed.post_processed_text,
@@ -1249,107 +1398,176 @@ fn spawn_transcription_task(
                                 },
                             );
                         } else {
-                            let ah_clone = ah.clone();
+                            struct PendingPaste {
+                                cancel: CancelToken,
+                                history: PendingHistory,
+                                final_text: String,
+                                post_process_failed: bool,
+                            }
+
+                            let ah_for_job = ah.clone();
+                            let ah_for_fallback = ah.clone();
                             let paste_time = Instant::now();
-                            let final_text = processed.final_text;
                             // When post-processing couldn't run (no model), we still
                             // paste the raw transcription so the user keeps their text,
                             // then show a hint pill instead of a silent dismiss.
-                            let post_process_failed = processed.post_process_failed;
-                            let cancel = cancel.clone();
-                            let paste_job = move || {
-                                // Single commit point for cancellation, paste, and
-                                // History/WAV persistence (#137): if cancel won
-                                // before this boundary, discard WAV and skip both
-                                // History and paste.
-                                commit_or_discard_with(
-                                    &cancel,
-                                    pending_history,
-                                    |history| {
-                                        // Persist History off the UI/paste thread once
-                                        // commit wins (even if paste itself fails, so
-                                        // the user never loses their dictated text).
-                                        tauri::async_runtime::spawn_blocking(move || {
-                                            history.save();
-                                        });
-
-                                        let paste_result =
-                                            utils::paste(final_text, ah_clone.clone());
-                                        let pasted = match &paste_result {
-                                            Ok(utils::PasteOutcome::Inserted) => {
-                                                debug!(
-                                                    "Text pasted successfully in {:?}",
-                                                    paste_time.elapsed()
-                                                );
-                                                Some(Instant::now())
-                                            }
-                                            Ok(utils::PasteOutcome::Skipped) => {
-                                                debug!(
-                                                    "Paste skipped (PasteMethod::None) in {:?}",
-                                                    paste_time.elapsed()
-                                                );
-                                                None
-                                            }
-                                            Err(e) => {
-                                                error!("Failed to paste transcription: {}", e);
-                                                let _ = ah_clone.emit("paste-error", ());
-                                                None
-                                            }
-                                        };
-                                        // The end sound and the overlay's exit go together:
-                                        // queue the sound only when text was actually
-                                        // inserted (it does not wait), then hide.
-                                        let sound_queued = if should_queue_end_sound(&paste_result)
-                                        {
-                                            pasted.and_then(|at| {
-                                                play_feedback_sound(&ah_clone, SoundType::End)
-                                                    .map(|_| at.elapsed())
-                                            })
-                                        } else {
-                                            None
-                                        };
-                                        if RECORDING_SESSION.load(Ordering::SeqCst) != session {
-                                            return;
-                                        }
-                                        if post_process_failed {
-                                            flash_error_overlay(
-                                                &ah_clone,
-                                                OverlayError::PostProcessUnavailable,
-                                            );
-                                        } else {
-                                            utils::hide_recording_overlay(&ah_clone);
-                                        }
-                                        if let (Some(at), Some(queued)) = (pasted, sound_queued) {
-                                            debug!(
-                                                "End feedback after paste: sound queued {:.1} ms, overlay hidden {:.1} ms",
-                                                queued.as_secs_f64() * 1000.0,
-                                                at.elapsed().as_secs_f64() * 1000.0
-                                            );
-                                        }
-                                        change_tray_icon(&ah_clone, TrayIconState::Idle);
-                                    },
-                                    |history| {
-                                        debug!("Dictation cancelled before paste; discarding recording");
-                                        history.discard();
-                                    },
-                                );
+                            let pending_paste = PendingPaste {
+                                cancel: cancel.clone(),
+                                history: pending_history,
+                                final_text: processed.final_text,
+                                post_process_failed: processed.post_process_failed,
                             };
+
                             #[cfg(target_os = "linux")]
-                            queue_paste(paste_job);
+                            let dispatch = |job: Box<dyn FnOnce() + Send>| queue_paste(job);
                             #[cfg(not(target_os = "linux"))]
-                            ah.run_on_main_thread(paste_job).unwrap_or_else(|e| {
-                                error!("Failed to run paste on main thread: {:?}", e);
-                                utils::hide_recording_overlay(&ah);
-                                change_tray_icon(&ah, TrayIconState::Idle);
-                            });
+                            let dispatch = |job: Box<dyn FnOnce() + Send>| {
+                                ah.run_on_main_thread(job).map_err(|e| format!("{:?}", e))
+                            };
+
+                            dispatch_paste_or_recover(
+                                pending_paste,
+                                dispatch,
+                                move |pending| {
+                                    // Single commit point for cancellation, paste, and
+                                    // History/WAV persistence (#137): if cancel won
+                                    // before this boundary, discard staged WAV and skip
+                                    // both History and paste.
+                                    let PendingPaste {
+                                        cancel,
+                                        history,
+                                        final_text,
+                                        post_process_failed,
+                                    } = pending;
+                                    commit_or_discard_with(
+                                        &cancel,
+                                        history,
+                                        |history| {
+                                            // Persist History off the UI/paste thread once
+                                            // commit wins (even if paste itself fails, so
+                                            // the user never loses their dictated text).
+                                            tauri::async_runtime::spawn_blocking(move || {
+                                                history.save();
+                                            });
+
+                                            let paste_result =
+                                                utils::paste(final_text, ah_for_job.clone());
+                                            let pasted = match &paste_result {
+                                                Ok(utils::PasteReport {
+                                                    outcome: utils::PasteOutcome::Inserted,
+                                                    follow_up_error,
+                                                }) => {
+                                                    debug!(
+                                                        "Text pasted successfully in {:?}",
+                                                        paste_time.elapsed()
+                                                    );
+                                                    if let Some(err) = follow_up_error {
+                                                        warn!(
+                                                            "Post-paste follow-up action failed after text was inserted: {}",
+                                                            err
+                                                        );
+                                                    }
+                                                    Some(Instant::now())
+                                                }
+                                                Ok(utils::PasteReport {
+                                                    outcome: utils::PasteOutcome::Skipped,
+                                                    follow_up_error,
+                                                }) => {
+                                                    debug!(
+                                                        "Paste skipped (PasteMethod::None) in {:?}",
+                                                        paste_time.elapsed()
+                                                    );
+                                                    if let Some(err) = follow_up_error {
+                                                        warn!(
+                                                            "Post-paste clipboard action failed: {}",
+                                                            err
+                                                        );
+                                                    }
+                                                    None
+                                                }
+                                                Err(e) => {
+                                                    error!("Failed to paste transcription: {}", e);
+                                                    let _ = ah_for_job.emit("paste-error", ());
+                                                    None
+                                                }
+                                            };
+                                            // The end sound and the overlay's exit go together:
+                                            // queue the sound only when text was actually
+                                            // inserted (it does not wait), then hide.
+                                            let sound_queued =
+                                                if should_queue_end_sound(&paste_result) {
+                                                    pasted.and_then(|at| {
+                                                        play_feedback_sound(
+                                                            &ah_for_job,
+                                                            SoundType::End,
+                                                        )
+                                                        .map(|_| at.elapsed())
+                                                    })
+                                                } else {
+                                                    None
+                                                };
+                                            if RECORDING_SESSION.load(Ordering::SeqCst) != session {
+                                                return;
+                                            }
+                                            if post_process_failed {
+                                                flash_error_overlay(
+                                                    &ah_for_job,
+                                                    OverlayError::PostProcessUnavailable,
+                                                );
+                                            } else {
+                                                utils::hide_recording_overlay(&ah_for_job);
+                                            }
+                                            if let (Some(at), Some(queued)) = (pasted, sound_queued)
+                                            {
+                                                debug!(
+                                                    "End feedback after paste: sound queued {:.1} ms, overlay hidden {:.1} ms",
+                                                    queued.as_secs_f64() * 1000.0,
+                                                    at.elapsed().as_secs_f64() * 1000.0
+                                                );
+                                            }
+                                            change_tray_icon(&ah_for_job, TrayIconState::Idle);
+                                        },
+                                        |history| {
+                                            debug!("Dictation cancelled before paste; discarding recording");
+                                            history.discard();
+                                        },
+                                    );
+                                },
+                                move |pending, err| {
+                                    error!(
+                                        "Failed to dispatch paste job ({}); applying commit/discard without pasting",
+                                        err
+                                    );
+                                    let PendingPaste {
+                                        cancel, history, ..
+                                    } = pending;
+                                    commit_or_discard_with(
+                                        &cancel,
+                                        history,
+                                        |history| {
+                                            history.save();
+                                            let _ = ah_for_fallback.emit("paste-error", ());
+                                            if RECORDING_SESSION.load(Ordering::SeqCst) == session {
+                                                utils::hide_recording_overlay(&ah_for_fallback);
+                                                change_tray_icon(
+                                                    &ah_for_fallback,
+                                                    TrayIconState::Idle,
+                                                );
+                                            }
+                                        },
+                                        |history| {
+                                            debug!("Dictation cancelled after paste dispatch failure; discarding recording");
+                                            history.discard();
+                                        },
+                                    );
+                                },
+                            );
                         }
                     }
                     Err(err) => {
                         let pending_history = PendingHistory {
                             hm,
-                            wav_saved,
-                            wav_path: wav_path_for_verify,
-                            file_name,
+                            staged_wav,
                             transcription: String::new(),
                             post_process,
                             post_processed_text: None,
@@ -1712,21 +1930,33 @@ mod actions_tests {
         assert_eq!(*events.borrow(), vec!["show"]);
     }
 
-    // #137 (finding 8): only an actual text insertion queues the end sound.
+    // #137 (finding 8) & #143 review (finding 4): only an actual text insertion
+    // queues the end sound, including when a follow-up clipboard copy fails.
     #[test]
     fn end_sound_queues_only_when_text_was_actually_inserted() {
-        assert!(should_queue_end_sound(&Ok(utils::PasteOutcome::Inserted)));
-        assert!(!should_queue_end_sound(&Ok(utils::PasteOutcome::Skipped)));
+        assert!(should_queue_end_sound(&Ok(utils::PasteReport {
+            outcome: utils::PasteOutcome::Inserted,
+            follow_up_error: None,
+        })));
+        assert!(should_queue_end_sound(&Ok(utils::PasteReport {
+            outcome: utils::PasteOutcome::Inserted,
+            follow_up_error: Some("clipboard busy".to_string()),
+        })));
+        assert!(!should_queue_end_sound(&Ok(utils::PasteReport {
+            outcome: utils::PasteOutcome::Skipped,
+            follow_up_error: None,
+        })));
         assert!(!should_queue_end_sound(&Err("paste failed".to_string())));
     }
 
     // #137 (priority 2 / finding 7): a single commit point governs paste,
-    // History persistence, and WAV cleanup.
+    // History persistence, and staged WAV publishing/cleanup.
     #[test]
     fn cancel_before_commit_point_discards_wav_and_skips_history_and_paste() {
         let dir = tempfile::TempDir::new().unwrap();
-        let wav_path = dir.path().join("dictus-cancelled.wav");
-        std::fs::write(&wav_path, b"RIFFfake").unwrap();
+        let staged = StagedWav::stage_with(dir.path(), 1_700_000_000, |p| {
+            std::fs::write(p, b"RIFFfake").map_err(|e| e.to_string())
+        });
 
         let cancel = DictationCancel::new();
         let token = cancel.token();
@@ -1734,53 +1964,220 @@ mod actions_tests {
 
         let mut pasted = false;
         let mut history_saved = false;
-        let committed = commit_or_discard(
+        let committed = commit_or_discard_with(
             &token,
-            || {
+            staged,
+            |wav| {
+                let _ = wav.publish();
                 pasted = true;
                 history_saved = true;
             },
-            || discard_cancelled_recording(true, &wav_path),
+            |wav| wav.discard(),
         );
 
         assert!(!committed);
         assert!(!pasted, "cancelled dictation must never paste");
         assert!(!history_saved, "cancelled dictation must not write History");
+        let remaining: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
         assert!(
-            !wav_path.exists(),
-            "cancelled dictation must delete its WAV"
+            remaining.is_empty(),
+            "cancelled dictation must leave no temp or final WAV on disk"
         );
     }
 
     #[test]
     fn commit_before_cancel_persists_history_and_pastes_even_if_cancel_arrives_later() {
         let dir = tempfile::TempDir::new().unwrap();
-        let wav_path = dir.path().join("dictus-committed.wav");
-        std::fs::write(&wav_path, b"RIFFfake").unwrap();
+        let staged = StagedWav::stage_with(dir.path(), 1_700_000_001, |p| {
+            std::fs::write(p, b"RIFFfake").map_err(|e| e.to_string())
+        });
 
         let cancel = DictationCancel::new();
         let token = cancel.token();
 
         let mut pasted = false;
-        let mut history_saved = false;
-        let committed = commit_or_discard(
+        let mut published_name: Option<String> = None;
+        let committed = commit_or_discard_with(
             &token,
-            || {
+            staged,
+            |wav| {
                 // Even if cancel arrives right after commit, commit already won.
                 cancel.cancel();
+                published_name = wav.publish();
                 pasted = true;
-                history_saved = true;
             },
-            || discard_cancelled_recording(true, &wav_path),
+            |wav| wav.discard(),
         );
 
         assert!(committed);
         assert!(pasted);
-        assert!(history_saved);
-        assert!(wav_path.exists(), "committed dictation must keep its WAV");
+        let file_name = published_name.expect("committed dictation must publish its WAV");
+        assert_eq!(file_name, "dictus-1700000001.wav");
+        assert!(
+            dir.path().join(&file_name).exists(),
+            "committed dictation must keep its published WAV"
+        );
         assert!(
             !token.is_cancelled(),
             "committed token must not flip to cancelled"
         );
+    }
+
+    // #143 review (finding 1): a partial write that fails leaves no audio on
+    // disk whether cancelled or dropped.
+    #[test]
+    fn staged_wav_cleans_up_partial_file_after_failed_write_and_cancel() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let staged = StagedWav::stage_with(dir.path(), 1_700_000_010, |p| {
+            // Simulate partial audio written before an I/O or verification error.
+            std::fs::write(p, b"RIFFpartial").unwrap();
+            Err("simulated write failure".to_string())
+        });
+
+        let cancel = DictationCancel::new();
+        let token = cancel.token();
+        cancel.cancel();
+        commit_or_discard_with(
+            &token,
+            staged,
+            |w| {
+                let _ = w.publish();
+            },
+            |w| w.discard(),
+        );
+
+        let remaining: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+        assert!(
+            remaining.is_empty(),
+            "failed partial write must leave no file on disk after cancel"
+        );
+    }
+
+    // #143 review (finding 1): two dictations finishing in the same second get
+    // distinct staged files and distinct published names; cancelling one never
+    // touches the other's committed WAV.
+    #[test]
+    fn two_staged_wavs_with_same_timestamp_do_not_collide_or_overwrite() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let ts = 1_700_000_020;
+
+        let first = StagedWav::stage_with(dir.path(), ts, |p| {
+            std::fs::write(p, b"first-audio").map_err(|e| e.to_string())
+        });
+        let second_cancelled = StagedWav::stage_with(dir.path(), ts, |p| {
+            std::fs::write(p, b"second-cancelled").map_err(|e| e.to_string())
+        });
+        let third_committed = StagedWav::stage_with(dir.path(), ts, |p| {
+            std::fs::write(p, b"third-audio").map_err(|e| e.to_string())
+        });
+
+        let first_name = first.publish().expect("first publish must succeed");
+        // Cancelling a dictation with the same timestamp must not delete first.
+        second_cancelled.discard();
+        assert_eq!(
+            std::fs::read(dir.path().join(&first_name)).unwrap(),
+            b"first-audio"
+        );
+
+        let third_name = third_committed
+            .publish()
+            .expect("second commit in same second must get a unique name");
+        assert_ne!(first_name, third_name);
+        assert_eq!(
+            std::fs::read(dir.path().join(&first_name)).unwrap(),
+            b"first-audio"
+        );
+        assert_eq!(
+            std::fs::read(dir.path().join(&third_name)).unwrap(),
+            b"third-audio"
+        );
+
+        // No temporary staging files may remain.
+        let mut names: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            vec!["dictus-1700000020-1.wav", "dictus-1700000020.wav"]
+        );
+    }
+
+    // #143 review (finding 5): if the paste dispatcher rejects the job (Linux
+    // worker dead or main-thread dispatch error), the pending payload is
+    // recovered and goes through the same commit/discard decision.
+    #[test]
+    fn rejected_paste_dispatch_still_commits_history_or_discards_on_cancel() {
+        let dir = tempfile::TempDir::new().unwrap();
+
+        // Case A: not cancelled -> dispatch failure still commits & saves History
+        // without running paste.
+        let cancel_a = DictationCancel::new();
+        let token_a = cancel_a.token();
+        let wav_a = StagedWav::stage_with(dir.path(), 1_700_000_030, |p| {
+            std::fs::write(p, b"audio-a").map_err(|e| e.to_string())
+        });
+        let mut job_ran = false;
+        let mut saved_name: Option<String> = None;
+        let mut paste_ran = false;
+        dispatch_paste_or_recover(
+            (token_a, wav_a),
+            |_job| Err("paste thread is not running"),
+            |_| {
+                // Must never run because dispatcher rejected the job.
+                unreachable!("rejected job must not run");
+            },
+            |(token, wav), err| {
+                assert_eq!(err, "paste thread is not running");
+                job_ran = true;
+                commit_or_discard_with(
+                    &token,
+                    wav,
+                    |w| {
+                        saved_name = w.publish();
+                        // Fallback commits History without pasting.
+                        paste_ran = false;
+                    },
+                    |w| w.discard(),
+                );
+            },
+        );
+        assert!(job_ran);
+        assert!(!paste_ran);
+        let saved_name = saved_name.expect("commit fallback must publish WAV for History");
+        assert!(dir.path().join(&saved_name).exists());
+
+        // Case B: cancelled before rejected dispatch -> fallback discards WAV
+        // and does not save History.
+        let cancel_b = DictationCancel::new();
+        let token_b = cancel_b.token();
+        assert!(cancel_b.cancel());
+        let wav_b = StagedWav::stage_with(dir.path(), 1_700_000_031, |p| {
+            std::fs::write(p, b"audio-b").map_err(|e| e.to_string())
+        });
+        let mut fallback_committed = false;
+        dispatch_paste_or_recover(
+            (token_b, wav_b),
+            |_job| Err("main thread gone"),
+            |_| unreachable!("rejected job must not run"),
+            |(token, wav), _err| {
+                fallback_committed = commit_or_discard_with(
+                    &token,
+                    wav,
+                    |w| {
+                        let _ = w.publish();
+                    },
+                    |w| w.discard(),
+                );
+            },
+        );
+        assert!(!fallback_committed);
+        // Only Case A's published file should exist in `dir`.
+        let entries: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries, vec![saved_name]);
     }
 }

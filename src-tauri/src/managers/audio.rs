@@ -147,17 +147,22 @@ fn create_audio_recorder(
 
 /* ──────────────────────────────────────────────────────────────── */
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MuteSessionConfig {
+    pub session_id: u64,
+    pub mute_enabled: bool,
+    pub wait_for_sound: bool,
+}
+
 #[derive(Clone)]
 pub struct AudioRecordingManager {
-    state: Arc<Mutex<RecordingState>>,
+    lifecycle: Arc<RecordingLifecycle>,
     mode: Arc<Mutex<MicrophoneMode>>,
     app_handle: tauri::AppHandle,
 
     recorder: Arc<Mutex<Option<AudioRecorder>>>,
     is_open: Arc<Mutex<bool>>,
     is_recording: Arc<Mutex<bool>>,
-    mute: Arc<Mutex<MuteState>>,
-    close_generation: Arc<AtomicU64>,
     input_mask: InputMask,
 }
 
@@ -173,15 +178,13 @@ impl AudioRecordingManager {
         };
 
         let manager = Self {
-            state: Arc::new(Mutex::new(RecordingState::Idle)),
+            lifecycle: Arc::new(RecordingLifecycle::new()),
             mode: Arc::new(Mutex::new(mode.clone())),
             app_handle: app.clone(),
 
             recorder: Arc::new(Mutex::new(None)),
             is_open: Arc::new(Mutex::new(false)),
             is_recording: Arc::new(Mutex::new(false)),
-            mute: Arc::new(Mutex::new(MuteState::default())),
-            close_generation: Arc::new(AtomicU64::new(0)),
             input_mask: InputMask::default(),
         };
 
@@ -223,62 +226,28 @@ impl AudioRecordingManager {
     }
 
     fn schedule_lazy_close(&self) {
-        let gen = self.close_generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let gen = self.lifecycle.next_close_generation();
         let app = self.app_handle.clone();
         std::thread::spawn(move || {
             std::thread::sleep(STREAM_IDLE_TIMEOUT);
             let rm = app.state::<Arc<AudioRecordingManager>>();
-            // Hold state lock across the check AND close to serialize against
-            // try_start_recording, preventing a race where the stream is closed
-            // under an active recording.
-            let state = rm.state.lock().unwrap();
-            if rm.close_generation.load(Ordering::SeqCst) == gen
-                && matches!(*state, RecordingState::Idle)
-            {
-                // stop_microphone_stream does not acquire the state lock,
-                // so holding it here is safe (no deadlock).
+            rm.lifecycle.lazy_close_if_current(gen, || {
                 info!(
                     "Closing idle microphone stream after {:?}",
                     STREAM_IDLE_TIMEOUT
                 );
                 rm.stop_microphone_stream();
-            }
+            });
         });
     }
 
     /* ---------- microphone life-cycle -------------------------------------- */
 
-    fn apply_mute_transition(&self, transition: impl FnOnce(&mut MuteState) -> Option<bool>) {
-        let mut mute = self.mute.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(should_mute) = transition(&mut mute) {
-            set_mute(should_mute);
-            debug!(
-                "{}",
-                if should_mute {
-                    "Mute applied"
-                } else {
-                    "Mute removed"
-                }
-            );
-        }
-    }
-
-    /// Registers a recording session for mute coordination before the stream
-    /// opens and before the start-feedback thread is spawned.
-    pub fn begin_mute_session(&self, session_id: u64, mute_enabled: bool, wait_for_sound: bool) {
-        self.apply_mute_transition(|m| m.begin_session(session_id, mute_enabled, wait_for_sound));
-    }
-
-    /// Marks the microphone stream open for `session_id`; applies mute if the
-    /// start sound has already finished (or audio feedback is disabled).
-    pub fn mark_stream_ready_for_mute(&self, session_id: u64) {
-        self.apply_mute_transition(|m| m.mark_stream_ready(session_id));
-    }
-
     /// Marks the start sound finished for `session_id`; applies mute only if
     /// `session_id` is still active and its microphone stream is already open.
     pub fn finish_start_sound_for_mute(&self, session_id: u64) {
-        self.apply_mute_transition(|m| m.mark_sound_done(session_id));
+        self.lifecycle
+            .finish_start_sound(session_id, apply_system_mute);
     }
 
     /// Discards microphone input for `duration` from now: the app is playing a
@@ -289,7 +258,7 @@ impl AudioRecordingManager {
 
     /// Ends any active mute session and removes mute if it was applied.
     pub fn remove_mute(&self) {
-        self.apply_mute_transition(MuteState::clear);
+        self.lifecycle.remove_mute(apply_system_mute);
     }
 
     pub fn preload_vad(&self) -> Result<(), anyhow::Error> {
@@ -368,7 +337,8 @@ impl AudioRecordingManager {
             return;
         }
 
-        self.remove_mute();
+        self.lifecycle
+            .clear_mute_for_stream_close(apply_system_mute);
 
         if let Some(rec) = self.recorder.lock().unwrap().as_mut() {
             // If still recording, stop first.
@@ -390,13 +360,13 @@ impl AudioRecordingManager {
 
         match (cur_mode, &new_mode) {
             (MicrophoneMode::AlwaysOn, MicrophoneMode::OnDemand) => {
-                if matches!(*self.state.lock().unwrap(), RecordingState::Idle) {
-                    self.close_generation.fetch_add(1, Ordering::SeqCst);
+                if !self.lifecycle.is_recording() {
+                    self.lifecycle.invalidate_lazy_close();
                     self.stop_microphone_stream();
                 }
             }
             (MicrophoneMode::OnDemand, MicrophoneMode::AlwaysOn) => {
-                self.close_generation.fetch_add(1, Ordering::SeqCst);
+                self.lifecycle.invalidate_lazy_close();
                 self.start_microphone_stream()?;
             }
             _ => {}
@@ -408,43 +378,37 @@ impl AudioRecordingManager {
 
     /* ---------- recording --------------------------------------------------- */
 
-    pub fn try_start_recording(&self, binding_id: &str) -> Result<(), String> {
-        let mut state = self.state.lock().unwrap();
-
-        if let RecordingState::Idle = *state {
-            if matches!(*self.mode.lock().unwrap(), MicrophoneMode::OnDemand) {
-                // Cancel any pending lazy close
-                self.close_generation.fetch_add(1, Ordering::SeqCst);
-            }
-            // Ensure the microphone is open: always the case in on-demand mode,
-            // and in always-on mode after a stalled stream was discarded. A
-            // no-op when the stream is already open.
-            if let Err(e) = self.start_microphone_stream() {
-                let msg = format!("{e}");
-                error!("Failed to open microphone stream: {msg}");
-                return Err(msg);
-            }
-
-            if let Some(rec) = self.recorder.lock().unwrap().as_ref() {
-                if rec.start().is_ok() {
-                    *self.is_recording.lock().unwrap() = true;
-                    *state = RecordingState::Recording {
-                        binding_id: binding_id.to_string(),
-                    };
-                    debug!("Recording started for binding {binding_id}");
-                    return Ok(());
+    pub fn try_start_recording(
+        &self,
+        binding_id: &str,
+        mute: MuteSessionConfig,
+    ) -> Result<(), String> {
+        self.lifecycle
+            .try_start(binding_id, mute, apply_system_mute, || {
+                // Ensure the microphone is open: always the case in on-demand mode,
+                // and in always-on mode after a stalled stream was discarded. A
+                // no-op when the stream is already open.
+                if let Err(e) = self.start_microphone_stream() {
+                    let msg = format!("{e}");
+                    error!("Failed to open microphone stream: {msg}");
+                    return Err(msg);
                 }
-            }
-            Err("Recorder not available".to_string())
-        } else {
-            Err("Already recording".to_string())
-        }
+
+                if let Some(rec) = self.recorder.lock().unwrap().as_ref() {
+                    if rec.start().is_ok() {
+                        *self.is_recording.lock().unwrap() = true;
+                        debug!("Recording started for binding {binding_id}");
+                        return Ok(());
+                    }
+                }
+                Err("Recorder not available".to_string())
+            })
     }
 
     pub fn update_selected_device(&self) -> Result<(), anyhow::Error> {
         // If currently open, restart the microphone stream to use the new device
         if *self.is_open.lock().unwrap() {
-            self.close_generation.fetch_add(1, Ordering::SeqCst);
+            self.lifecycle.invalidate_lazy_close();
             self.stop_microphone_stream();
             self.start_microphone_stream()?;
         }
@@ -476,73 +440,58 @@ impl AudioRecordingManager {
     /// recording; `Some(Err)` when the audio stream stalled and nothing could
     /// be retrieved. Bounded: never waits on a dead stream (#27).
     pub fn stop_recording(&self, binding_id: &str) -> Option<Result<CapturedAudio, StopError>> {
-        let mut state = self.state.lock().unwrap();
-
-        match *state {
-            RecordingState::Recording {
-                binding_id: ref active,
-            } if active == binding_id => {
-                *state = RecordingState::Idle;
-                drop(state);
-
-                // Optionally keep recording for a bit longer to capture trailing audio
-                let settings = get_settings(&self.app_handle);
-                if settings.extra_recording_buffer_ms > 0 {
-                    debug!(
-                        "Extra recording buffer: sleeping {}ms before stopping",
-                        settings.extra_recording_buffer_ms
-                    );
-                    std::thread::sleep(Duration::from_millis(settings.extra_recording_buffer_ms));
-                }
-
-                let result = self.stop_recorder();
-
-                *self.is_recording.lock().unwrap() = false;
-
-                // In on-demand mode, close the mic (lazily if the setting is enabled)
-                if matches!(*self.mode.lock().unwrap(), MicrophoneMode::OnDemand) {
-                    if get_settings(&self.app_handle).lazy_stream_close {
-                        self.schedule_lazy_close();
-                    } else {
-                        self.stop_microphone_stream();
-                    }
-                }
-
-                let CapturedAudio { samples, stats } = match result {
-                    Ok(captured) => captured,
-                    Err(e) => return Some(Err(e)),
-                };
-
-                // Pad if very short
-                let s_len = samples.len();
-                // debug!("Got {} samples", s_len);
-                let samples = if s_len < WHISPER_SAMPLE_RATE && s_len > 0 {
-                    let mut padded = samples;
-                    padded.resize(WHISPER_SAMPLE_RATE * 5 / 4, 0.0);
-                    padded
-                } else {
-                    samples
-                };
-                Some(Ok(CapturedAudio { samples, stats }))
-            }
-            _ => None,
+        if !self.lifecycle.take_recording(binding_id) {
+            return None;
         }
+
+        // Optionally keep recording for a bit longer to capture trailing audio
+        let settings = get_settings(&self.app_handle);
+        if settings.extra_recording_buffer_ms > 0 {
+            debug!(
+                "Extra recording buffer: sleeping {}ms before stopping",
+                settings.extra_recording_buffer_ms
+            );
+            std::thread::sleep(Duration::from_millis(settings.extra_recording_buffer_ms));
+        }
+
+        let result = self.stop_recorder();
+
+        *self.is_recording.lock().unwrap() = false;
+
+        // In on-demand mode, close the mic (lazily if the setting is enabled)
+        if matches!(*self.mode.lock().unwrap(), MicrophoneMode::OnDemand) {
+            if get_settings(&self.app_handle).lazy_stream_close {
+                self.schedule_lazy_close();
+            } else {
+                self.stop_microphone_stream();
+            }
+        }
+
+        let CapturedAudio { samples, stats } = match result {
+            Ok(captured) => captured,
+            Err(e) => return Some(Err(e)),
+        };
+
+        // Pad if very short
+        let s_len = samples.len();
+        // debug!("Got {} samples", s_len);
+        let samples = if s_len < WHISPER_SAMPLE_RATE && s_len > 0 {
+            let mut padded = samples;
+            padded.resize(WHISPER_SAMPLE_RATE * 5 / 4, 0.0);
+            padded
+        } else {
+            samples
+        };
+        Some(Ok(CapturedAudio { samples, stats }))
     }
+
     pub fn is_recording(&self) -> bool {
-        matches!(
-            *self.state.lock().unwrap(),
-            RecordingState::Recording { .. }
-        )
+        self.lifecycle.is_recording()
     }
 
     /// Cancel any ongoing recording without returning audio samples
     pub fn cancel_recording(&self) {
-        let mut state = self.state.lock().unwrap();
-
-        if let RecordingState::Recording { .. } = *state {
-            *state = RecordingState::Idle;
-            drop(state);
-
+        self.lifecycle.cancel(apply_system_mute, || {
             let _ = self.stop_recorder(); // Discard the samples
 
             *self.is_recording.lock().unwrap() = false;
@@ -555,11 +504,153 @@ impl AudioRecordingManager {
                     self.stop_microphone_stream();
                 }
             }
+        });
+    }
+}
+
+fn apply_system_mute(should_mute: bool) {
+    set_mute(should_mute);
+    debug!(
+        "{}",
+        if should_mute {
+            "Mute applied"
+        } else {
+            "Mute removed"
+        }
+    );
+}
+
+/// Serializes recording state transitions, lazy-close invalidation, and mute
+/// session lifetime under a strict lock order (`state` -> `mute`).
+pub(crate) struct RecordingLifecycle {
+    state: Mutex<RecordingState>,
+    close_generation: AtomicU64,
+    mute: Mutex<MuteState>,
+}
+
+impl RecordingLifecycle {
+    pub(crate) fn new() -> Self {
+        Self {
+            state: Mutex::new(RecordingState::Idle),
+            close_generation: AtomicU64::new(0),
+            mute: Mutex::new(MuteState::default()),
+        }
+    }
+
+    fn apply_mute(
+        &self,
+        on_mute: impl FnOnce(bool),
+        transition: impl FnOnce(&mut MuteState) -> Option<bool>,
+    ) {
+        let mut mute = self.mute.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(should_mute) = transition(&mut mute) {
+            on_mute(should_mute);
+        }
+    }
+
+    pub(crate) fn next_close_generation(&self) -> u64 {
+        self.close_generation.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    pub(crate) fn invalidate_lazy_close(&self) {
+        self.close_generation.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub(crate) fn lazy_close_if_current(&self, gen: u64, close_stream: impl FnOnce()) {
+        // Hold state lock across the check AND close to serialize against
+        // try_start, preventing a race where the stream or a newly registered
+        // mute session is cleared under an active recording.
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if self.close_generation.load(Ordering::SeqCst) == gen
+            && matches!(*state, RecordingState::Idle)
+        {
+            close_stream();
+        }
+    }
+
+    pub(crate) fn try_start(
+        &self,
+        binding_id: &str,
+        mute_cfg: MuteSessionConfig,
+        on_mute: impl Fn(bool),
+        open_and_start: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !matches!(*state, RecordingState::Idle) {
+            return Err("Already recording".to_string());
         }
 
-        // Always disarm any pending/active mute on cancel, including in
-        // always-on mode and lazy-stream-close mode where the stream stays open.
-        self.remove_mute();
+        // Invalidate any pending lazy close and register the mute session under
+        // the same state lock before opening the stream, so an expiring lazy
+        // close timer can never wipe the new session.
+        self.close_generation.fetch_add(1, Ordering::SeqCst);
+        self.apply_mute(&on_mute, |m| {
+            m.begin_session(
+                mute_cfg.session_id,
+                mute_cfg.mute_enabled,
+                mute_cfg.wait_for_sound,
+            )
+        });
+
+        match open_and_start() {
+            Ok(()) => {
+                *state = RecordingState::Recording {
+                    binding_id: binding_id.to_string(),
+                };
+                self.apply_mute(&on_mute, |m| m.mark_stream_ready(mute_cfg.session_id));
+                Ok(())
+            }
+            Err(e) => {
+                self.apply_mute(&on_mute, MuteState::clear);
+                Err(e)
+            }
+        }
+    }
+
+    pub(crate) fn take_recording(&self, binding_id: &str) -> bool {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        match *state {
+            RecordingState::Recording {
+                binding_id: ref active,
+            } if active == binding_id => {
+                *state = RecordingState::Idle;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn is_recording(&self) -> bool {
+        matches!(
+            *self.state.lock().unwrap_or_else(|e| e.into_inner()),
+            RecordingState::Recording { .. }
+        )
+    }
+
+    /// Disarms any active/pending mute session *before* publishing Idle or
+    /// running `stop_recorder`, so a sleeping start-sound worker waking up
+    /// during recorder shutdown can never apply mute after cancellation.
+    pub(crate) fn cancel(&self, on_mute: impl Fn(bool), stop_recorder: impl FnOnce()) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        self.apply_mute(&on_mute, MuteState::clear);
+
+        if matches!(*state, RecordingState::Recording { .. }) {
+            *state = RecordingState::Idle;
+            drop(state);
+            stop_recorder();
+        }
+    }
+
+    pub(crate) fn finish_start_sound(&self, session_id: u64, on_mute: impl FnOnce(bool)) {
+        self.apply_mute(on_mute, |m| m.mark_sound_done(session_id));
+    }
+
+    pub(crate) fn remove_mute(&self, on_mute: impl FnOnce(bool)) {
+        self.apply_mute(on_mute, MuteState::clear);
+    }
+
+    pub(crate) fn clear_mute_for_stream_close(&self, on_mute: impl FnOnce(bool)) {
+        self.apply_mute(on_mute, MuteState::clear_for_stream_close);
     }
 }
 
@@ -582,6 +673,12 @@ struct MuteSession {
 pub(crate) struct MuteState {
     active: Option<MuteSession>,
     muted: bool,
+    /// Highest session ID already stopped/cancelled; late sound-done signals
+    /// for `id <= cleared_through` are ignored.
+    cleared_through: u64,
+    /// A feedback worker for a newer session (`id > cleared_through`) finished
+    /// its start sound before `try_start` acquired the recorder state lock.
+    pending_sound_done: Option<u64>,
 }
 
 impl MuteState {
@@ -591,11 +688,15 @@ impl MuteState {
         mute_enabled: bool,
         wait_for_sound: bool,
     ) -> Option<bool> {
+        let already_done = !wait_for_sound || self.pending_sound_done == Some(id);
+        if self.pending_sound_done == Some(id) {
+            self.pending_sound_done = None;
+        }
         self.active = Some(MuteSession {
             id,
             mute_enabled,
             stream_ready: false,
-            sound_done: !wait_for_sound,
+            sound_done: already_done,
         });
         if self.muted {
             self.muted = false;
@@ -617,18 +718,47 @@ impl MuteState {
     }
 
     pub(crate) fn mark_sound_done(&mut self, id: u64) -> Option<bool> {
-        let session = self.active.as_mut().filter(|s| s.id == id)?;
-        session.sound_done = true;
-        if session.mute_enabled && session.stream_ready && !self.muted {
-            self.muted = true;
-            Some(true)
+        if let Some(session) = self.active.as_mut() {
+            if session.id != id {
+                return None;
+            }
+            session.sound_done = true;
+            if session.mute_enabled && session.stream_ready && !self.muted {
+                self.muted = true;
+                return Some(true);
+            }
+            return None;
+        }
+        // Session not registered yet (e.g. `try_start` is waiting for an idle
+        // lazy-close to finish): remember completion for a strictly newer session.
+        if id > self.cleared_through {
+            self.pending_sound_done = Some(self.pending_sound_done.map_or(id, |p| p.max(id)));
+        }
+        None
+    }
+
+    pub(crate) fn clear(&mut self) -> Option<bool> {
+        if let Some(session) = self.active.take() {
+            self.cleared_through = self.cleared_through.max(session.id);
+        }
+        if let Some(id) = self.pending_sound_done.take() {
+            self.cleared_through = self.cleared_through.max(id);
+        }
+        if self.muted {
+            self.muted = false;
+            Some(false)
         } else {
             None
         }
     }
 
-    pub(crate) fn clear(&mut self) -> Option<bool> {
-        self.active = None;
+    /// Clears any active session and unmutes when an idle stream closes, while
+    /// preserving a `pending_sound_done` signal from a brand-new dictation
+    /// whose `try_start` is waiting on the recorder state lock.
+    pub(crate) fn clear_for_stream_close(&mut self) -> Option<bool> {
+        if let Some(session) = self.active.take() {
+            self.cleared_through = self.cleared_through.max(session.id);
+        }
         if self.muted {
             self.muted = false;
             Some(false)
@@ -708,5 +838,138 @@ mod mute_tests {
         // Session 2's own worker finishes -> now it mutes.
         assert_eq!(s.mark_sound_done(2), Some(true));
         assert_eq!(s.clear(), Some(false));
+    }
+
+    // #143 review (finding 2): a previous dictation's lazy-close timer racing
+    // with the next recording's start must not wipe the new mute session,
+    // regardless of which side acquires the recorder state lock first.
+    #[test]
+    fn lazy_close_racing_with_start_cannot_clear_new_mute_session() {
+        use super::{MuteSessionConfig, RecordingLifecycle};
+        use std::sync::{Arc, Mutex};
+
+        // Case A: lazy-close acquires the state lock first (closing the idle
+        // previous stream), even after the new session's feedback thread already
+        // finished its start cue; try_start runs next and must still mute.
+        let lifecycle = Arc::new(RecordingLifecycle::new());
+        let mute_calls = Arc::new(Mutex::new(Vec::<bool>::new()));
+        let record_mute = {
+            let mute_calls = Arc::clone(&mute_calls);
+            move |m: bool| mute_calls.lock().unwrap().push(m)
+        };
+
+        let stale_gen = lifecycle.next_close_generation();
+        // New session's feedback thread finishes before try_start gets the lock.
+        lifecycle.finish_start_sound(2, &record_mute);
+        // Previous lazy-close timer runs while recorder is still idle.
+        lifecycle.lazy_close_if_current(stale_gen, || {
+            lifecycle.clear_mute_for_stream_close(&record_mute);
+        });
+        // try_start now acquires the state lock, invalidates lazy close,
+        // registers session 2, opens the stream, and applies mute.
+        lifecycle
+            .try_start(
+                "transcribe",
+                MuteSessionConfig {
+                    session_id: 2,
+                    mute_enabled: true,
+                    wait_for_sound: true,
+                },
+                &record_mute,
+                || Ok(()),
+            )
+            .unwrap();
+        assert_eq!(*mute_calls.lock().unwrap(), vec![true]);
+
+        // Case B: try_start acquires the state lock first, advancing
+        // close_generation; the stale lazy-close timer arriving afterwards must
+        // not close the stream or clear session 3's mute.
+        let lifecycle = Arc::new(RecordingLifecycle::new());
+        let mute_calls = Arc::new(Mutex::new(Vec::<bool>::new()));
+        let record_mute = {
+            let mute_calls = Arc::clone(&mute_calls);
+            move |m: bool| mute_calls.lock().unwrap().push(m)
+        };
+
+        let stale_gen = lifecycle.next_close_generation();
+        lifecycle
+            .try_start(
+                "transcribe",
+                MuteSessionConfig {
+                    session_id: 3,
+                    mute_enabled: true,
+                    wait_for_sound: true,
+                },
+                &record_mute,
+                || Ok(()),
+            )
+            .unwrap();
+        let mut closed_stream = false;
+        lifecycle.lazy_close_if_current(stale_gen, || {
+            closed_stream = true;
+            lifecycle.clear_mute_for_stream_close(&record_mute);
+        });
+        assert!(!closed_stream, "stale lazy-close must be ignored");
+        lifecycle.finish_start_sound(3, &record_mute);
+        assert_eq!(*mute_calls.lock().unwrap(), vec![true]);
+    }
+
+    // #143 review (finding 3): cancel must disarm the mute session before
+    // publishing Idle or waiting on stop_recorder, so a cue finishing while
+    // recorder shutdown is blocked can never mute system audio.
+    #[test]
+    fn cancel_clears_mute_before_idle_and_blocks_waking_cue_during_recorder_shutdown() {
+        use super::{MuteSessionConfig, RecordingLifecycle};
+        use std::sync::{mpsc, Arc, Mutex};
+
+        let lifecycle = Arc::new(RecordingLifecycle::new());
+        let mute_calls = Arc::new(Mutex::new(Vec::<bool>::new()));
+
+        lifecycle
+            .try_start(
+                "transcribe",
+                MuteSessionConfig {
+                    session_id: 1,
+                    mute_enabled: true,
+                    wait_for_sound: true,
+                },
+                |m| mute_calls.lock().unwrap().push(m),
+                || Ok(()),
+            )
+            .unwrap();
+        assert!(mute_calls.lock().unwrap().is_empty());
+
+        let (entered_stop_tx, entered_stop_rx) = mpsc::channel();
+        let (release_stop_tx, release_stop_rx) = mpsc::channel();
+
+        let cancel_thread = {
+            let lifecycle = Arc::clone(&lifecycle);
+            let mute_calls = Arc::clone(&mute_calls);
+            std::thread::spawn(move || {
+                lifecycle.cancel(
+                    |m| mute_calls.lock().unwrap().push(m),
+                    || {
+                        entered_stop_tx.send(()).unwrap();
+                        release_stop_rx.recv().unwrap();
+                    },
+                );
+            })
+        };
+
+        // Wait until cancel has published Idle and is blocked inside stop_recorder.
+        entered_stop_rx.recv().unwrap();
+        assert!(!lifecycle.is_recording());
+
+        // Start cue finishes sleeping while stop_recorder is still blocked.
+        lifecycle.finish_start_sound(1, |m| mute_calls.lock().unwrap().push(m));
+
+        // Let stop_recorder finish and join.
+        release_stop_tx.send(()).unwrap();
+        cancel_thread.join().unwrap();
+
+        assert!(
+            mute_calls.lock().unwrap().is_empty(),
+            "waking cue during recorder shutdown must never apply mute"
+        );
     }
 }

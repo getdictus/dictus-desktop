@@ -619,6 +619,15 @@ pub enum PasteOutcome {
     Skipped,
 }
 
+/// Result of [`paste`]: separates whether text was actually inserted from any
+/// non-fatal follow-up error (auto-submit or optional clipboard copy) that
+/// occurred *after* insertion had already succeeded (#143 review).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PasteReport {
+    pub outcome: PasteOutcome,
+    pub follow_up_error: Option<String>,
+}
+
 /// Classifies whether `method` actually inserts text into the focused app.
 pub(crate) fn paste_outcome_for(method: PasteMethod) -> PasteOutcome {
     match method {
@@ -635,7 +644,45 @@ fn should_send_auto_submit(auto_submit: bool, paste_method: PasteMethod) -> bool
     auto_submit && paste_method != PasteMethod::None
 }
 
-pub fn paste(text: String, app_handle: AppHandle) -> Result<PasteOutcome, String> {
+/// Executes the insertion step first, records its [`PasteOutcome`] immediately,
+/// and runs follow-up actions (auto-submit, optional clipboard copy) afterwards
+/// so their errors cannot erase a completed insertion.
+fn run_paste_steps<C>(
+    ctx: &mut C,
+    paste_method: PasteMethod,
+    auto_submit: bool,
+    copy_to_clipboard: bool,
+    insert: impl FnOnce(&mut C) -> Result<(), String>,
+    submit: impl FnOnce(&mut C) -> Result<(), String>,
+    copy: impl FnOnce() -> Result<(), String>,
+) -> Result<PasteReport, String> {
+    insert(ctx)?;
+    let outcome = paste_outcome_for(paste_method);
+
+    let mut follow_up_errors = Vec::new();
+    if should_send_auto_submit(auto_submit, paste_method) {
+        if let Err(e) = submit(ctx) {
+            follow_up_errors.push(e);
+        }
+    }
+    if copy_to_clipboard {
+        if let Err(e) = copy() {
+            follow_up_errors.push(e);
+        }
+    }
+    let follow_up_error = if follow_up_errors.is_empty() {
+        None
+    } else {
+        Some(follow_up_errors.join("; "))
+    };
+
+    Ok(PasteReport {
+        outcome,
+        follow_up_error,
+    })
+}
+
+pub fn paste(text: String, app_handle: AppHandle) -> Result<PasteReport, String> {
     let settings = get_settings(&app_handle);
     let paste_method = settings.paste_method;
     let paste_delay_ms = settings.paste_delay_ms;
@@ -661,52 +708,50 @@ pub fn paste(text: String, app_handle: AppHandle) -> Result<PasteOutcome, String
         .lock()
         .map_err(|e| format!("Failed to lock Enigo: {}", e))?;
 
-    // Perform the paste operation
-    match paste_method {
-        PasteMethod::None => {
-            info!("PasteMethod::None selected - skipping paste action");
-        }
-        PasteMethod::Direct => {
-            paste_direct(
-                &mut enigo,
+    let copy_to_clipboard = settings.clipboard_handling == ClipboardHandling::CopyToClipboard;
+    let auto_submit_key = settings.auto_submit_key;
+    let external_script_path = settings.external_script_path.clone();
+    #[cfg(target_os = "linux")]
+    let typing_tool = settings.typing_tool;
+
+    run_paste_steps(
+        &mut *enigo,
+        paste_method,
+        settings.auto_submit,
+        copy_to_clipboard,
+        |enigo| match paste_method {
+            PasteMethod::None => {
+                info!("PasteMethod::None selected - skipping paste action");
+                Ok(())
+            }
+            PasteMethod::Direct => paste_direct(
+                enigo,
                 &text,
                 #[cfg(target_os = "linux")]
-                settings.typing_tool,
-            )?;
-        }
-        PasteMethod::CtrlV | PasteMethod::CtrlShiftV | PasteMethod::ShiftInsert => {
-            paste_via_clipboard(
-                &mut enigo,
-                &text,
-                &app_handle,
-                &paste_method,
-                paste_delay_ms,
-            )?
-        }
-        PasteMethod::ExternalScript => {
-            let script_path = settings
-                .external_script_path
-                .as_ref()
-                .filter(|p| !p.is_empty())
-                .ok_or("External script path is not configured")?;
-            paste_via_external_script(&text, script_path)?;
-        }
-    }
-
-    if should_send_auto_submit(settings.auto_submit, paste_method) {
-        std::thread::sleep(Duration::from_millis(50));
-        send_return_key(&mut enigo, settings.auto_submit_key)?;
-    }
-
-    // After pasting, optionally copy to clipboard based on settings
-    if settings.clipboard_handling == ClipboardHandling::CopyToClipboard {
-        let clipboard = app_handle.clipboard();
-        clipboard
-            .write_text(&text)
-            .map_err(|e| format!("Failed to copy to clipboard: {}", e))?;
-    }
-
-    Ok(paste_outcome_for(paste_method))
+                typing_tool,
+            ),
+            PasteMethod::CtrlV | PasteMethod::CtrlShiftV | PasteMethod::ShiftInsert => {
+                paste_via_clipboard(enigo, &text, &app_handle, &paste_method, paste_delay_ms)
+            }
+            PasteMethod::ExternalScript => {
+                let script_path = external_script_path
+                    .as_ref()
+                    .filter(|p| !p.is_empty())
+                    .ok_or("External script path is not configured")?;
+                paste_via_external_script(&text, script_path)
+            }
+        },
+        |enigo| {
+            std::thread::sleep(Duration::from_millis(50));
+            send_return_key(enigo, auto_submit_key)
+        },
+        || {
+            let clipboard = app_handle.clipboard();
+            clipboard
+                .write_text(&text)
+                .map_err(|e| format!("Failed to copy to clipboard: {}", e))
+        },
+    )
 }
 
 #[cfg(test)]
@@ -761,5 +806,54 @@ mod tests {
             paste_outcome_for(PasteMethod::ExternalScript),
             PasteOutcome::Inserted
         );
+    }
+
+    // #143 review (finding 4): if direct insertion succeeds and a follow-up
+    // clipboard copy fails, the report must preserve `PasteOutcome::Inserted`
+    // and surface the clipboard failure separately.
+    #[test]
+    fn successful_insertion_followed_by_clipboard_copy_error_preserves_inserted_outcome() {
+        let mut ctx = ();
+        let report = run_paste_steps(
+            &mut ctx,
+            PasteMethod::Direct,
+            false,
+            true,
+            |_| Ok(()),
+            |_| unreachable!("auto-submit is disabled"),
+            || Err("Failed to copy to clipboard: busy".to_string()),
+        )
+        .expect("insertion succeeded so paste must return Ok(PasteReport)");
+
+        assert_eq!(report.outcome, PasteOutcome::Inserted);
+        assert_eq!(
+            report.follow_up_error.as_deref(),
+            Some("Failed to copy to clipboard: busy")
+        );
+    }
+
+    #[test]
+    fn insertion_error_returns_err_and_skips_follow_up_actions() {
+        let mut ctx = ();
+        let mut ran_submit = false;
+        let mut ran_copy = false;
+        let res = run_paste_steps(
+            &mut ctx,
+            PasteMethod::Direct,
+            true,
+            true,
+            |_| Err("typing failed".to_string()),
+            |_| {
+                ran_submit = true;
+                Ok(())
+            },
+            || {
+                ran_copy = true;
+                Ok(())
+            },
+        );
+        assert_eq!(res, Err("typing failed".to_string()));
+        assert!(!ran_submit);
+        assert!(!ran_copy);
     }
 }
