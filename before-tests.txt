@@ -1,0 +1,105 @@
+warning: dictus@0.3.1: Building with Apple Intelligence support.
+warning: dictus@0.3.1: Generated tray translations: 20 languages, 7 fields
+   Compiling dictus v0.3.1 (/Users/pierre/.t3/worktrees/dictus-desktop/fix-137-cancel-commit-o-ca1d858a605f88a4/src-tauri)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 11.42s
+warning: the following packages contain code that will be rejected by a future version of Rust: block v0.1.6
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running unittests src/lib.rs (target/debug/build/dictus/9612f96afe1131f4/out/dictus_app_lib-9612f96afe1131f4)
+
+running 16 tests
+test clipboard::tests::active_paste_methods_report_inserted ... ok
+test audio_feedback::tests::mask_is_not_installed_when_cue_preparation_fails ... ok
+test managers::audio::mute_tests::mute_applies_immediately_when_audio_feedback_is_disabled ... ok
+test actions::actions_tests::end_sound_queues_only_when_text_was_actually_inserted ... FAILED
+test actions::actions_tests::processing_overlay_stays_hidden_when_cancelled_before_or_during_show ... FAILED
+test clipboard::tests::paste_method_none_reports_skipped ... FAILED
+test managers::audio::mute_tests::late_sound_from_previous_session_cannot_mute_new_session ... FAILED
+test audio_feedback::tests::mask_is_installed_before_start_cue_is_enqueued ... FAILED
+test managers::audio::mute_tests::mute_applies_only_after_both_stream_and_sound_regardless_of_order ... FAILED
+test managers::audio::mute_tests::mute_stays_off_when_setting_is_disabled ... ok
+test managers::audio::mute_tests::stop_or_cancel_during_start_sound_prevents_late_mute ... FAILED
+test transcription_coordinator::cancel_tests::commit_point_is_mutually_exclusive_with_cancel ... FAILED
+test actions::actions_tests::cancel_before_commit_point_discards_wav_and_skips_history_and_paste ... ok
+test transcription_coordinator::cancel_tests::cancel_before_blocking_work_never_spawns_it ... ok
+test actions::actions_tests::commit_before_cancel_persists_history_and_pastes_even_if_cancel_arrives_later ... FAILED
+test transcription_coordinator::cancel_tests::cancel_during_blocking_work_waits_for_worker_before_releasing_guard ... FAILED
+
+failures:
+
+---- actions::actions_tests::end_sound_queues_only_when_text_was_actually_inserted stdout ----
+
+thread 'actions::actions_tests::end_sound_queues_only_when_text_was_actually_inserted' (68786068) panicked at src/actions.rs:1514:9:
+assertion failed: !should_queue_end_sound(&Ok(utils::PasteOutcome::Skipped))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- actions::actions_tests::processing_overlay_stays_hidden_when_cancelled_before_or_during_show stdout ----
+
+thread 'actions::actions_tests::processing_overlay_stays_hidden_when_cancelled_before_or_during_show' (68786069) panicked at src/actions.rs:1482:9:
+must not show Processing after cancel
+
+---- clipboard::tests::paste_method_none_reports_skipped stdout ----
+
+thread 'clipboard::tests::paste_method_none_reports_skipped' (68786073) panicked at src/clipboard.rs:732:9:
+assertion `left == right` failed
+  left: Inserted
+ right: Skipped
+
+---- managers::audio::mute_tests::late_sound_from_previous_session_cannot_mute_new_session stdout ----
+
+thread 'managers::audio::mute_tests::late_sound_from_previous_session_cannot_mute_new_session' (68786074) panicked at src/managers/audio.rs:669:9:
+assertion `left == right` failed
+  left: Some(true)
+ right: None
+
+---- audio_feedback::tests::mask_is_installed_before_start_cue_is_enqueued stdout ----
+
+thread 'audio_feedback::tests::mask_is_installed_before_start_cue_is_enqueued' (68786070) panicked at src/audio_feedback.rs:653:9:
+assertion `left == right` failed
+  left: ["enqueue", "mask"]
+ right: ["mask", "enqueue"]
+
+---- managers::audio::mute_tests::mute_applies_only_after_both_stream_and_sound_regardless_of_order stdout ----
+
+thread 'managers::audio::mute_tests::mute_applies_only_after_both_stream_and_sound_regardless_of_order' (68786076) panicked at src/managers/audio.rs:622:9:
+assertion `left == right` failed
+  left: None
+ right: Some(true)
+
+---- managers::audio::mute_tests::stop_or_cancel_during_start_sound_prevents_late_mute stdout ----
+
+thread 'managers::audio::mute_tests::stop_or_cancel_during_start_sound_prevents_late_mute' (68786078) panicked at src/managers/audio.rs:653:9:
+assertion `left == right` failed
+  left: Some(true)
+ right: None
+
+---- transcription_coordinator::cancel_tests::commit_point_is_mutually_exclusive_with_cancel stdout ----
+
+thread 'transcription_coordinator::cancel_tests::commit_point_is_mutually_exclusive_with_cancel' (68786081) panicked at src/transcription_coordinator.rs:604:9:
+commit point must succeed at most once
+
+---- actions::actions_tests::commit_before_cancel_persists_history_and_pastes_even_if_cancel_arrives_later stdout ----
+
+thread 'actions::actions_tests::commit_before_cancel_persists_history_and_pastes_even_if_cancel_arrives_later' (68786067) panicked at src/actions.rs:1573:9:
+committed token must not flip to cancelled
+
+---- transcription_coordinator::cancel_tests::cancel_during_blocking_work_waits_for_worker_before_releasing_guard stdout ----
+
+thread 'transcription_coordinator::cancel_tests::cancel_during_blocking_work_waits_for_worker_before_releasing_guard' (68786080) panicked at src/transcription_coordinator.rs:555:9:
+pipeline busy guard must stay alive until the blocking worker exits
+
+
+failures:
+    actions::actions_tests::commit_before_cancel_persists_history_and_pastes_even_if_cancel_arrives_later
+    actions::actions_tests::end_sound_queues_only_when_text_was_actually_inserted
+    actions::actions_tests::processing_overlay_stays_hidden_when_cancelled_before_or_during_show
+    audio_feedback::tests::mask_is_installed_before_start_cue_is_enqueued
+    clipboard::tests::paste_method_none_reports_skipped
+    managers::audio::mute_tests::late_sound_from_previous_session_cannot_mute_new_session
+    managers::audio::mute_tests::mute_applies_only_after_both_stream_and_sound_regardless_of_order
+    managers::audio::mute_tests::stop_or_cancel_during_start_sound_prevents_late_mute
+    transcription_coordinator::cancel_tests::cancel_during_blocking_work_waits_for_worker_before_releasing_guard
+    transcription_coordinator::cancel_tests::commit_point_is_mutually_exclusive_with_cancel
+
+test result: FAILED. 6 passed; 10 failed; 0 ignored; 0 measured; 259 filtered out; finished in 0.10s
+
+error: test failed, to rerun pass `--lib`
