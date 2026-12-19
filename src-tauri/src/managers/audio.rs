@@ -156,7 +156,7 @@ pub struct AudioRecordingManager {
     recorder: Arc<Mutex<Option<AudioRecorder>>>,
     is_open: Arc<Mutex<bool>>,
     is_recording: Arc<Mutex<bool>>,
-    did_mute: Arc<Mutex<bool>>,
+    mute: Arc<Mutex<MuteState>>,
     close_generation: Arc<AtomicU64>,
     input_mask: InputMask,
 }
@@ -180,7 +180,7 @@ impl AudioRecordingManager {
             recorder: Arc::new(Mutex::new(None)),
             is_open: Arc::new(Mutex::new(false)),
             is_recording: Arc::new(Mutex::new(false)),
-            did_mute: Arc::new(Mutex::new(false)),
+            mute: Arc::new(Mutex::new(MuteState::default())),
             close_generation: Arc::new(AtomicU64::new(0)),
             input_mask: InputMask::default(),
         };
@@ -248,16 +248,37 @@ impl AudioRecordingManager {
 
     /* ---------- microphone life-cycle -------------------------------------- */
 
-    /// Applies mute if mute_while_recording is enabled and stream is open
-    pub fn apply_mute(&self) {
-        let settings = get_settings(&self.app_handle);
-        let mut did_mute_guard = self.did_mute.lock().unwrap();
-
-        if settings.mute_while_recording && *self.is_open.lock().unwrap() {
-            set_mute(true);
-            *did_mute_guard = true;
-            debug!("Mute applied");
+    fn apply_mute_transition(&self, transition: impl FnOnce(&mut MuteState) -> Option<bool>) {
+        let mut mute = self.mute.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(should_mute) = transition(&mut mute) {
+            set_mute(should_mute);
+            debug!(
+                "{}",
+                if should_mute {
+                    "Mute applied"
+                } else {
+                    "Mute removed"
+                }
+            );
         }
+    }
+
+    /// Registers a recording session for mute coordination before the stream
+    /// opens and before the start-feedback thread is spawned.
+    pub fn begin_mute_session(&self, session_id: u64, mute_enabled: bool, wait_for_sound: bool) {
+        self.apply_mute_transition(|m| m.begin_session(session_id, mute_enabled, wait_for_sound));
+    }
+
+    /// Marks the microphone stream open for `session_id`; applies mute if the
+    /// start sound has already finished (or audio feedback is disabled).
+    pub fn mark_stream_ready_for_mute(&self, session_id: u64) {
+        self.apply_mute_transition(|m| m.mark_stream_ready(session_id));
+    }
+
+    /// Marks the start sound finished for `session_id`; applies mute only if
+    /// `session_id` is still active and its microphone stream is already open.
+    pub fn finish_start_sound_for_mute(&self, session_id: u64) {
+        self.apply_mute_transition(|m| m.mark_sound_done(session_id));
     }
 
     /// Discards microphone input for `duration` from now: the app is playing a
@@ -266,14 +287,9 @@ impl AudioRecordingManager {
         self.input_mask.silence_until(Instant::now() + duration);
     }
 
-    /// Removes mute if it was applied
+    /// Ends any active mute session and removes mute if it was applied.
     pub fn remove_mute(&self) {
-        let mut did_mute_guard = self.did_mute.lock().unwrap();
-        if *did_mute_guard {
-            set_mute(false);
-            *did_mute_guard = false;
-            debug!("Mute removed");
-        }
+        self.apply_mute_transition(MuteState::clear);
     }
 
     pub fn preload_vad(&self) -> Result<(), anyhow::Error> {
@@ -305,9 +321,8 @@ impl AudioRecordingManager {
 
         let start_time = Instant::now();
 
-        // Don't mute immediately - caller will handle muting after audio feedback
-        let mut did_mute_guard = self.did_mute.lock().unwrap();
-        *did_mute_guard = false;
+        // Don't mute immediately — `MuteState` coordinates muting once both the
+        // stream is open and any start sound has finished.
 
         // Get the selected device from settings, considering clamshell mode
         let settings = get_settings(&self.app_handle);
@@ -353,11 +368,7 @@ impl AudioRecordingManager {
             return;
         }
 
-        let mut did_mute_guard = self.did_mute.lock().unwrap();
-        if *did_mute_guard {
-            set_mute(false);
-        }
-        *did_mute_guard = false;
+        self.remove_mute();
 
         if let Some(rec) = self.recorder.lock().unwrap().as_mut() {
             // If still recording, stop first.
@@ -545,5 +556,157 @@ impl AudioRecordingManager {
                 }
             }
         }
+
+        // Always disarm any pending/active mute on cancel, including in
+        // always-on mode and lazy-stream-close mode where the stream stays open.
+        self.remove_mute();
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct MuteSession {
+    id: u64,
+    mute_enabled: bool,
+    stream_ready: bool,
+    sound_done: bool,
+}
+
+/// Coordinates system-output muting across the microphone stream, the
+/// start-feedback worker thread, and stop/cancel cleanup.
+///
+/// Mute takes effect only once both the microphone stream is open and the start
+/// sound has finished (whichever finishes last), and only while that same
+/// session is still active. Stop or cancel clears the active session under the
+/// same lock so a late feedback thread can never re-mute after dictation ends.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct MuteState {
+    active: Option<MuteSession>,
+    muted: bool,
+}
+
+impl MuteState {
+    pub(crate) fn begin_session(
+        &mut self,
+        id: u64,
+        mute_enabled: bool,
+        wait_for_sound: bool,
+    ) -> Option<bool> {
+        self.active = Some(MuteSession {
+            id,
+            mute_enabled,
+            stream_ready: false,
+            sound_done: !wait_for_sound,
+        });
+        if self.muted {
+            self.muted = false;
+            Some(false)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn mark_stream_ready(&mut self, id: u64) -> Option<bool> {
+        let session = self.active.as_mut().filter(|s| s.id == id)?;
+        session.stream_ready = true;
+        if session.mute_enabled && session.sound_done && !self.muted {
+            self.muted = true;
+            Some(true)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn mark_sound_done(&mut self, id: u64) -> Option<bool> {
+        let session = self.active.as_mut().filter(|s| s.id == id)?;
+        session.sound_done = true;
+        if session.mute_enabled && session.stream_ready && !self.muted {
+            self.muted = true;
+            Some(true)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn clear(&mut self) -> Option<bool> {
+        self.active = None;
+        if self.muted {
+            self.muted = false;
+            Some(false)
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod mute_tests {
+    use super::MuteState;
+
+    // #137 (finding 1): in on-demand mode the start sound can finish before the
+    // microphone stream opens; mute must apply once both have finished.
+    #[test]
+    fn mute_applies_only_after_both_stream_and_sound_regardless_of_order() {
+        // Stream opens first, then start sound ends.
+        let mut s = MuteState::default();
+        assert_eq!(s.begin_session(1, true, true), None);
+        assert_eq!(s.mark_stream_ready(1), None);
+        assert_eq!(s.mark_sound_done(1), Some(true));
+        assert_eq!(s.clear(), Some(false));
+
+        // Start sound ends first, then stream opens.
+        let mut s = MuteState::default();
+        assert_eq!(s.begin_session(2, true, true), None);
+        assert_eq!(s.mark_sound_done(2), None);
+        assert_eq!(s.mark_stream_ready(2), Some(true));
+        assert_eq!(s.clear(), Some(false));
+    }
+
+    #[test]
+    fn mute_applies_immediately_when_audio_feedback_is_disabled() {
+        let mut s = MuteState::default();
+        assert_eq!(s.begin_session(1, true, false), None);
+        assert_eq!(s.mark_stream_ready(1), Some(true));
+        assert_eq!(s.clear(), Some(false));
+    }
+
+    #[test]
+    fn mute_stays_off_when_setting_is_disabled() {
+        let mut s = MuteState::default();
+        assert_eq!(s.begin_session(1, false, true), None);
+        assert_eq!(s.mark_stream_ready(1), None);
+        assert_eq!(s.mark_sound_done(1), None);
+        assert_eq!(s.clear(), None);
+    }
+
+    // #137 (findings 3 & 4): a short recording that stops or cancels while the
+    // feedback thread sleeps must never be muted afterwards.
+    #[test]
+    fn stop_or_cancel_during_start_sound_prevents_late_mute() {
+        let mut s = MuteState::default();
+        assert_eq!(s.begin_session(1, true, true), None);
+        assert_eq!(s.mark_stream_ready(1), None);
+        // Stop/cancel happens before the start sound finishes sleeping.
+        assert_eq!(s.clear(), None);
+        // Feedback thread wakes up later: must NOT mute.
+        assert_eq!(s.mark_sound_done(1), None);
+        assert_eq!(s.clear(), None);
+    }
+
+    // #137 (findings 3 & 4): a stale feedback thread from session 1 must not
+    // mute session 2 while session 2's own start sound is playing.
+    #[test]
+    fn late_sound_from_previous_session_cannot_mute_new_session() {
+        let mut s = MuteState::default();
+        assert_eq!(s.begin_session(1, true, true), None);
+        assert_eq!(s.mark_stream_ready(1), None);
+        assert_eq!(s.clear(), None);
+
+        assert_eq!(s.begin_session(2, true, true), None);
+        assert_eq!(s.mark_stream_ready(2), None);
+        // Stale worker for session 1 wakes up during session 2's start sound.
+        assert_eq!(s.mark_sound_done(1), None);
+        // Session 2's own worker finishes -> now it mutes.
+        assert_eq!(s.mark_sound_done(2), Some(true));
+        assert_eq!(s.clear(), Some(false));
     }
 }

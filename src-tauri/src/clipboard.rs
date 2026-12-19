@@ -609,11 +609,33 @@ fn send_return_key(enigo: &mut Enigo, key_type: AutoSubmitKey) -> Result<(), Str
     Ok(())
 }
 
+/// Whether [`paste`] inserted text into the focused application.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasteOutcome {
+    /// Text was inserted via the configured paste method.
+    Inserted,
+    /// `PasteMethod::None` was configured: nothing was inserted (text may still
+    /// have been copied to the clipboard if `CopyToClipboard` is enabled).
+    Skipped,
+}
+
+/// Classifies whether `method` actually inserts text into the focused app.
+pub(crate) fn paste_outcome_for(method: PasteMethod) -> PasteOutcome {
+    match method {
+        PasteMethod::None => PasteOutcome::Skipped,
+        PasteMethod::Direct
+        | PasteMethod::CtrlV
+        | PasteMethod::CtrlShiftV
+        | PasteMethod::ShiftInsert
+        | PasteMethod::ExternalScript => PasteOutcome::Inserted,
+    }
+}
+
 fn should_send_auto_submit(auto_submit: bool, paste_method: PasteMethod) -> bool {
     auto_submit && paste_method != PasteMethod::None
 }
 
-pub fn paste(text: String, app_handle: AppHandle) -> Result<(), String> {
+pub fn paste(text: String, app_handle: AppHandle) -> Result<PasteOutcome, String> {
     let settings = get_settings(&app_handle);
     let paste_method = settings.paste_method;
     let paste_delay_ms = settings.paste_delay_ms;
@@ -684,7 +706,7 @@ pub fn paste(text: String, app_handle: AppHandle) -> Result<(), String> {
             .map_err(|e| format!("Failed to copy to clipboard: {}", e))?;
     }
 
-    Ok(())
+    Ok(paste_outcome_for(paste_method))
 }
 
 #[cfg(test)]
@@ -708,5 +730,36 @@ mod tests {
         assert!(should_send_auto_submit(true, PasteMethod::Direct));
         assert!(should_send_auto_submit(true, PasteMethod::CtrlShiftV));
         assert!(should_send_auto_submit(true, PasteMethod::ShiftInsert));
+    }
+
+    // #137 (finding 8): PasteMethod::None (including clipboard-only) must not
+    // report an insertion, so the caller does not queue the end sound.
+    #[test]
+    fn paste_method_none_reports_skipped() {
+        assert_eq!(paste_outcome_for(PasteMethod::None), PasteOutcome::Skipped);
+    }
+
+    #[test]
+    fn active_paste_methods_report_inserted() {
+        assert_eq!(
+            paste_outcome_for(PasteMethod::Direct),
+            PasteOutcome::Inserted
+        );
+        assert_eq!(
+            paste_outcome_for(PasteMethod::CtrlV),
+            PasteOutcome::Inserted
+        );
+        assert_eq!(
+            paste_outcome_for(PasteMethod::CtrlShiftV),
+            PasteOutcome::Inserted
+        );
+        assert_eq!(
+            paste_outcome_for(PasteMethod::ShiftInsert),
+            PasteOutcome::Inserted
+        );
+        assert_eq!(
+            paste_outcome_for(PasteMethod::ExternalScript),
+            PasteOutcome::Inserted
+        );
     }
 }

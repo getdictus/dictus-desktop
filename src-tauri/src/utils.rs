@@ -17,23 +17,28 @@ pub use crate::tray::*;
 pub fn cancel_current_operation(app: &AppHandle) {
     info!("Initiating operation cancellation...");
 
+    // Disarm any pending start feedback (overlay + start cue) before cancelling
+    // the recorder, so the feedback thread cannot show the pill or queue the
+    // start cue once cancellation has begun (#137).
+    crate::actions::cancel_start_feedback();
+
     // Unregister the cancel shortcut asynchronously
     shortcut::unregister_cancel_shortcut(app);
 
-    // Cancel any ongoing recording
+    // Cancel any ongoing recording (and clear any active or pending mute)
     let audio_manager = app.state::<Arc<AudioRecordingManager>>();
     let recording_was_active = audio_manager.is_recording();
     audio_manager.cancel_recording();
 
     // Discard the result of a pipeline already transcribing or post-processing
-    // (#27): it will neither paste nor touch the overlay again.
+    // (#27, #137): it will neither paste, persist History, nor touch the
+    // overlay again.
     let pipeline_was_running = app
         .try_state::<DictationCancel>()
         .is_some_and(|c| c.cancel());
 
     // Update tray icon and hide overlay
     change_tray_icon(app, crate::tray::TrayIconState::Idle);
-    crate::actions::cancel_start_feedback();
     hide_recording_overlay(app);
 
     // Unload model if immediate unload is enabled. Not while a pipeline runs:

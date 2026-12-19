@@ -1,7 +1,6 @@
 use crate::actions::ACTION_MAP;
 use crate::managers::audio::AudioRecordingManager;
 use log::{debug, error, warn};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -109,47 +108,78 @@ impl Default for TranscriptionActivity {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PipelineStatus {
+    Active,
+    Committed,
+    Cancelled,
+}
+
+struct CancelShared {
+    epoch: u64,
+    next_id: u64,
+    pipelines: Vec<(u64, PipelineStatus)>,
+}
+
 /// Cancellation of the live dictation pipeline once recording has stopped
-/// (#27). The overlay's cancel button and the tray's Cancel stay available
-/// while the audio is transcribed and post-processed; cancelling then discards
-/// the result: nothing is pasted or saved, and a running post-processing
-/// request is dropped. The transcription engine call itself is not interrupted:
-/// it finishes in the background and its text is thrown away.
+/// (#27, #137). The overlay's cancel button and the tray's Cancel stay
+/// available while the audio is transcribed and post-processed; cancelling then
+/// discards the result: nothing is pasted or saved, an HTTP post-processing
+/// request is dropped, and embedded inference stops early while keeping the
+/// pipeline busy until its blocking thread exits.
 ///
-/// Each pipeline takes a [`CancelToken`] when it starts; [`cancel`] cancels
-/// every token taken so far.
-///
-/// [`cancel`]: DictationCancel::cancel
+/// Each pipeline takes a [`CancelToken`] when it starts. Cancellation and
+/// commit (`CancelToken::try_commit`) serialize on the same mutex so they are
+/// mutually exclusive: whoever wins decides whether paste and persistence run.
 pub struct DictationCancel {
-    epoch: tokio::sync::watch::Sender<u64>,
-    in_flight: Arc<AtomicUsize>,
+    epoch_tx: tokio::sync::watch::Sender<u64>,
+    shared: Arc<Mutex<CancelShared>>,
 }
 
 impl DictationCancel {
     pub fn new() -> Self {
         Self {
-            epoch: tokio::sync::watch::Sender::new(0),
-            in_flight: Arc::new(AtomicUsize::new(0)),
+            epoch_tx: tokio::sync::watch::Sender::new(0),
+            shared: Arc::new(Mutex::new(CancelShared {
+                epoch: 0,
+                next_id: 0,
+                pipelines: Vec::new(),
+            })),
         }
     }
 
     /// A token for a pipeline starting now. The pipeline counts as in flight
     /// until the token and all its clones are dropped.
     pub fn token(&self) -> CancelToken {
-        self.in_flight.fetch_add(1, Ordering::SeqCst);
-        let rx = self.epoch.subscribe();
-        let start = *rx.borrow();
+        let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+        let id = shared.next_id;
+        shared.next_id += 1;
+        let start = shared.epoch;
+        shared.pipelines.push((id, PipelineStatus::Active));
+        let rx = self.epoch_tx.subscribe();
         CancelToken {
             rx,
             start,
-            _in_flight: Arc::new(InFlight(self.in_flight.clone())),
+            inner: Arc::new(TokenInner {
+                id,
+                shared: Arc::clone(&self.shared),
+            }),
         }
     }
 
-    /// Cancels every pipeline started so far. Returns whether one was running.
+    /// Cancels every active (uncommitted) pipeline started so far.
+    /// Returns whether any pipeline was in flight.
     pub fn cancel(&self) -> bool {
-        self.epoch.send_modify(|e| *e += 1);
-        self.in_flight.load(Ordering::SeqCst) > 0
+        let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+        shared.epoch += 1;
+        let in_flight = !shared.pipelines.is_empty();
+        for (_, status) in &mut shared.pipelines {
+            if *status == PipelineStatus::Active {
+                *status = PipelineStatus::Cancelled;
+            }
+        }
+        self.epoch_tx.send_replace(shared.epoch);
+        in_flight
     }
 }
 
@@ -159,11 +189,15 @@ impl Default for DictationCancel {
     }
 }
 
-struct InFlight(Arc<AtomicUsize>);
+struct TokenInner {
+    id: u64,
+    shared: Arc<Mutex<CancelShared>>,
+}
 
-impl Drop for InFlight {
+impl Drop for TokenInner {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
+        let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+        shared.pipelines.retain(|(id, _)| *id != self.id);
     }
 }
 
@@ -171,17 +205,45 @@ impl Drop for InFlight {
 pub struct CancelToken {
     rx: tokio::sync::watch::Receiver<u64>,
     start: u64,
-    _in_flight: Arc<InFlight>,
+    inner: Arc<TokenInner>,
 }
 
 impl CancelToken {
     pub fn is_cancelled(&self) -> bool {
-        *self.rx.borrow() != self.start
+        let shared = self.inner.shared.lock().unwrap_or_else(|e| e.into_inner());
+        shared
+            .pipelines
+            .iter()
+            .find(|(id, _)| *id == self.inner.id)
+            .is_some_and(|(_, status)| *status == PipelineStatus::Cancelled)
+    }
+
+    /// Atomically commits this pipeline if it is still active.
+    ///
+    /// Returns `true` if commit won (at most once per pipeline); subsequent
+    /// [`DictationCancel::cancel`] calls will not flip this token to cancelled.
+    /// Returns `false` if cancellation already won or this token already committed.
+    pub fn try_commit(&self) -> bool {
+        let mut shared = self.inner.shared.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, status)) = shared
+            .pipelines
+            .iter_mut()
+            .find(|(id, _)| *id == self.inner.id)
+        {
+            if *status == PipelineStatus::Active {
+                *status = PipelineStatus::Committed;
+                return true;
+            }
+        }
+        false
     }
 
     /// Runs `work` unless the pipeline is cancelled first, in which case
     /// `work` is dropped (aborting it) and `None` is returned.
     pub async fn run<F: std::future::Future>(&self, work: F) -> Option<F::Output> {
+        if self.is_cancelled() {
+            return None;
+        }
         let mut rx = self.rx.clone();
         let start = self.start;
         tokio::select! {
@@ -189,6 +251,28 @@ impl CancelToken {
             // A closed channel (app shutting down) disables this branch.
             Ok(_) = rx.wait_for(|e| *e != start) => None,
             out = work => Some(out),
+        }
+    }
+
+    /// Runs blocking `work` on Tokio's blocking pool, passing a clone of this
+    /// token so `work` can check [`is_cancelled`](Self::is_cancelled) and stop
+    /// early. Unlike [`run`](Self::run), cancellation never detaches the
+    /// blocking task: this future awaits the blocking thread until it returns,
+    /// keeping the pipeline busy until the worker has actually exited.
+    pub async fn run_blocking<T, F>(&self, work: F) -> Result<Option<T>, tokio::task::JoinError>
+    where
+        T: Send + 'static,
+        F: FnOnce(CancelToken) -> T + Send + 'static,
+    {
+        if self.is_cancelled() {
+            return Ok(None);
+        }
+        let tok = self.clone();
+        let out = tokio::task::spawn_blocking(move || work(tok)).await?;
+        if self.is_cancelled() {
+            Ok(None)
+        } else {
+            Ok(Some(out))
         }
     }
 }
@@ -469,6 +553,135 @@ mod cancel_tests {
         let cancel = DictationCancel::new();
         let token = cancel.token();
         assert_eq!(token.run(async { 42 }).await, Some(42));
+    }
+
+    // #137 (priority 1): cancelling during embedded LLM inference must keep the
+    // pipeline busy until the blocking worker actually exits, so a second
+    // inference cannot run alongside an orphan blocking task.
+    #[tokio::test]
+    async fn cancel_during_blocking_work_waits_for_worker_before_releasing_guard() {
+        let cancel = Arc::new(DictationCancel::new());
+        let token = cancel.token();
+        let worker_started = Arc::new(tokio::sync::Notify::new());
+        let worker_running = Arc::new(AtomicBool::new(false));
+        let worker_saw_cancel = Arc::new(AtomicBool::new(false));
+        let guard_dropped_while_running = Arc::new(AtomicBool::new(false));
+
+        struct BusyGuard {
+            worker_running: Arc<AtomicBool>,
+            dropped_while_running: Arc<AtomicBool>,
+        }
+        impl Drop for BusyGuard {
+            fn drop(&mut self) {
+                if self.worker_running.load(Ordering::SeqCst) {
+                    self.dropped_while_running.store(true, Ordering::SeqCst);
+                }
+            }
+        }
+
+        let pipeline = {
+            let token = token.clone();
+            let worker_started = worker_started.clone();
+            let worker_running = worker_running.clone();
+            let worker_saw_cancel = worker_saw_cancel.clone();
+            let guard_dropped_while_running = guard_dropped_while_running.clone();
+            tokio::spawn(async move {
+                let _guard = BusyGuard {
+                    worker_running: worker_running.clone(),
+                    dropped_while_running: guard_dropped_while_running,
+                };
+                token
+                    .run_blocking(move |tok| {
+                        worker_running.store(true, Ordering::SeqCst);
+                        worker_started.notify_one();
+                        // Simulate a token loop that checks cancel between steps,
+                        // with one in-flight step taking ~80 ms before exiting.
+                        for _ in 0..20 {
+                            std::thread::sleep(Duration::from_millis(20));
+                            if tok.is_cancelled() {
+                                worker_saw_cancel.store(true, Ordering::SeqCst);
+                                std::thread::sleep(Duration::from_millis(60));
+                                break;
+                            }
+                        }
+                        worker_running.store(false, Ordering::SeqCst);
+                        "llm output"
+                    })
+                    .await
+                    .unwrap()
+            })
+        };
+
+        worker_started.notified().await;
+        assert!(cancel.cancel());
+
+        let result = pipeline.await.unwrap();
+        assert_eq!(result, None, "cancelled blocking work must return None");
+        assert!(
+            !guard_dropped_while_running.load(Ordering::SeqCst),
+            "pipeline busy guard must stay alive until the blocking worker exits"
+        );
+        assert!(
+            !worker_running.load(Ordering::SeqCst),
+            "blocking worker must have exited before pipeline returns"
+        );
+        assert!(
+            worker_saw_cancel.load(Ordering::SeqCst),
+            "blocking worker must observe cancellation to stop early"
+        );
+    }
+
+    #[tokio::test]
+    async fn cancel_before_blocking_work_never_spawns_it() {
+        let cancel = DictationCancel::new();
+        let token = cancel.token();
+        cancel.cancel();
+        let ran = Arc::new(AtomicBool::new(false));
+        let ran_clone = ran.clone();
+        let out = token
+            .run_blocking(move |_| {
+                ran_clone.store(true, Ordering::SeqCst);
+                42
+            })
+            .await
+            .unwrap();
+        assert_eq!(out, None);
+        assert!(!ran.load(Ordering::SeqCst));
+    }
+
+    // #137 (priority 2): once a pipeline commits at the single commit point, a
+    // later cancel cannot flip it to cancelled; conversely, if cancel won first,
+    // try_commit returns false.
+    #[test]
+    fn commit_point_is_mutually_exclusive_with_cancel() {
+        let cancel = DictationCancel::new();
+
+        // Cancel wins before commit.
+        let tok_cancelled = cancel.token();
+        assert!(cancel.cancel());
+        assert!(!tok_cancelled.try_commit());
+        assert!(tok_cancelled.is_cancelled());
+        drop(tok_cancelled);
+
+        // Commit wins before cancel.
+        let tok_committed = cancel.token();
+        assert!(tok_committed.try_commit());
+        assert!(
+            !tok_committed.try_commit(),
+            "commit point must succeed at most once"
+        );
+        // A cancel arriving after commit must not mark the committed token cancelled,
+        // while still cancelling a newer active pipeline.
+        let tok_newer = cancel.token();
+        assert!(cancel.cancel());
+        assert!(
+            !tok_committed.is_cancelled(),
+            "committed token must stay committed after a later cancel"
+        );
+        assert!(
+            tok_newer.is_cancelled(),
+            "newer active token must still be cancelled"
+        );
     }
 }
 

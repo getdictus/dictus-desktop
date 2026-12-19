@@ -421,35 +421,53 @@ fn schedule_close(mut check_at: Instant) {
 /// length, if audio feedback is on. Never opens the output (see
 /// `begin_session`) and never waits for the sound to play.
 pub fn play_feedback_sound(app: &AppHandle, sound: SoundType) -> Option<Duration> {
+    play_feedback_sound_with(app, sound, |_| {})
+}
+
+/// Like [`play_feedback_sound`], but invokes `before_queue` with the cue's
+/// duration right before adding it to the mixer — only after the pack is
+/// decoded and the output is confirmed open. Callers use this to mask the
+/// microphone before the first sample reaches the mixer, while leaving capture
+/// unmasked when no cue will play.
+pub fn play_feedback_sound_with(
+    app: &AppHandle,
+    sound: SoundType,
+    before_queue: impl FnOnce(Duration),
+) -> Option<Duration> {
     let settings = settings::get_settings(app);
     if !settings.audio_feedback {
         return None;
     }
-    queue_sound(app, &settings, settings.sound_theme, sound)
+    queue_sound_with(app, &settings, settings.sound_theme, sound, before_queue)
 }
 
-fn queue_sound(
+fn queue_sound_with(
     app: &AppHandle,
     settings: &AppSettings,
     theme: SoundTheme,
     sound: SoundType,
+    before_queue: impl FnOnce(Duration),
 ) -> Option<Duration> {
     // The slider stops at 1; a stored value above it must not amplify.
     let volume = settings.audio_feedback_volume.clamp(0.0, 1.0);
     let mut player = player();
-    let queued = player
+    let prepared = player
         .pack(app, theme)
         .map(|p| p.get(sound))
         .and_then(|buffer| {
-            let output = player
-                .output
-                .as_ref()
-                .ok_or_else(|| "the output is not open".to_string())?;
+            if player.output.is_none() {
+                return Err("the output is not open".to_string());
+            }
             let duration = buffer.total_duration().unwrap_or_default();
+            Ok((buffer, duration))
+        });
+    let queued = prepare_and_queue(prepared, before_queue, |buffer| {
+        let duration = buffer.total_duration().unwrap_or_default();
+        if let Some(output) = player.output.as_ref() {
             output.mixer.add(buffer.amplify(volume));
             player.lifetime.played(Instant::now(), duration);
-            Ok(duration)
-        });
+        }
+    });
     match queued {
         Ok(duration) => {
             debug!(
@@ -475,13 +493,27 @@ pub fn preview_sound_pack(app: &AppHandle, theme: SoundTheme) {
     let settings = settings::get_settings(app);
     if begin_session(app, Duration::from_secs(5)) {
         for sound in [SoundType::Start, SoundType::End] {
-            if let Some(duration) = queue_sound(app, &settings, theme, sound) {
+            if let Some(duration) = queue_sound_with(app, &settings, theme, sound, |_| {}) {
                 thread::sleep(duration);
             }
         }
     }
     end_session();
     sync_with_settings(app);
+}
+
+/// Prepares a cue, installs any pre-queue hook (such as masking microphone
+/// input), and then enqueues the buffer. If preparation fails, neither hook
+/// nor enqueue runs.
+fn prepare_and_queue<B, E>(
+    prepared: Result<(B, Duration), E>,
+    before_queue: impl FnOnce(Duration),
+    enqueue: impl FnOnce(B),
+) -> Result<Duration, E> {
+    let (buffer, duration) = prepared?;
+    before_queue(duration);
+    enqueue(buffer);
+    Ok(duration)
 }
 
 #[cfg(test)]
@@ -618,5 +650,38 @@ mod tests {
                 assert!(peak(&samples) <= peak_max, "{rel} peaks above -16 dBFS");
             }
         }
+    }
+
+    // #137 (finding 2): the microphone mask must be installed before the start
+    // cue is added to the mixer, and skipped when cue preparation fails.
+    #[test]
+    fn mask_is_installed_before_start_cue_is_enqueued() {
+        use std::cell::RefCell;
+
+        let events = RefCell::new(Vec::new());
+        let res: Result<Duration, &str> = prepare_and_queue(
+            Ok(("buf", Duration::from_millis(250))),
+            |dur| {
+                assert_eq!(dur, Duration::from_millis(250));
+                events.borrow_mut().push("mask");
+            },
+            |_buf| events.borrow_mut().push("enqueue"),
+        );
+        assert_eq!(res, Ok(Duration::from_millis(250)));
+        assert_eq!(*events.borrow(), vec!["mask", "enqueue"]);
+    }
+
+    #[test]
+    fn mask_is_not_installed_when_cue_preparation_fails() {
+        use std::cell::RefCell;
+
+        let events = RefCell::new(Vec::new());
+        let res: Result<Duration, &str> = prepare_and_queue(
+            Err::<(&str, Duration), _>("output not open"),
+            |_dur| events.borrow_mut().push("mask"),
+            |_buf| events.borrow_mut().push("enqueue"),
+        );
+        assert_eq!(res, Err("output not open"));
+        assert!(events.borrow().is_empty());
     }
 }

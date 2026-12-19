@@ -9,6 +9,7 @@ use crate::managers::history::HistoryManager;
 use crate::managers::transcription::TranscriptionManager;
 use crate::settings::{get_settings, AppSettings, APPLE_INTELLIGENCE_PROVIDER_ID};
 use crate::shortcut;
+use crate::transcription_coordinator::CancelToken;
 use crate::tray::{change_tray_icon, TrayIconState};
 use crate::utils::{
     self, flash_error_overlay, show_processing_overlay, show_recording_overlay,
@@ -49,6 +50,94 @@ fn discard_cancelled_recording(wav_saved: bool, wav_path: &std::path::Path) {
         if let Err(e) = std::fs::remove_file(wav_path) {
             warn!("Failed to delete the cancelled recording: {}", e);
         }
+    }
+}
+
+/// Shows the processing overlay unless cancelled, and immediately re-hides if
+/// cancellation raced with the show — ensuring cancel wins in either order
+/// without holding a lock across UI/main-thread calls (#137).
+fn transition_to_processing_overlay(
+    is_cancelled: impl Fn() -> bool,
+    show: impl FnOnce(),
+    hide: impl FnOnce(),
+) {
+    if is_cancelled() {
+        return;
+    }
+    show();
+    if is_cancelled() {
+        hide();
+    }
+}
+
+/// Whether the End feedback cue should play for a paste outcome (#137).
+/// Only an actual insertion plays the cue (`PasteMethod::None`, including
+/// clipboard-only, and paste errors stay silent).
+fn should_queue_end_sound(paste_result: &Result<utils::PasteOutcome, String>) -> bool {
+    matches!(paste_result, Ok(utils::PasteOutcome::Inserted))
+}
+
+/// Single commit point helper: hands `payload` exclusively to `on_commit` if
+/// `token.try_commit()` wins, or to `on_discard` if cancellation already won.
+fn commit_or_discard_with<T>(
+    token: &CancelToken,
+    payload: T,
+    on_commit: impl FnOnce(T),
+    on_discard: impl FnOnce(T),
+) -> bool {
+    if token.try_commit() {
+        on_commit(payload);
+        true
+    } else {
+        on_discard(payload);
+        false
+    }
+}
+
+#[cfg(test)]
+fn commit_or_discard(
+    token: &CancelToken,
+    on_commit: impl FnOnce(),
+    on_discard: impl FnOnce(),
+) -> bool {
+    commit_or_discard_with(token, (), |()| on_commit(), |()| on_discard())
+}
+
+/// History entry and WAV file awaiting the single cancel / commit decision.
+/// Persisted only if commit wins; otherwise the WAV is removed and nothing is
+/// written to History (#137).
+struct PendingHistory {
+    hm: Arc<HistoryManager>,
+    wav_saved: bool,
+    wav_path: std::path::PathBuf,
+    file_name: String,
+    transcription: String,
+    post_process: bool,
+    post_processed_text: Option<String>,
+    post_process_prompt: Option<String>,
+    sample_count: usize,
+}
+
+impl PendingHistory {
+    fn save(self) {
+        if self.wav_saved {
+            if let Err(err) = self.hm.save_entry(
+                self.file_name,
+                self.transcription,
+                self.post_process,
+                self.post_processed_text,
+                self.post_process_prompt,
+                Some(crate::file_transcription::duration_ms_for_samples(
+                    self.sample_count,
+                )),
+            ) {
+                error!("Failed to save history entry: {}", err);
+            }
+        }
+    }
+
+    fn discard(self) {
+        discard_cancelled_recording(self.wav_saved, &self.wav_path);
     }
 }
 
@@ -198,12 +287,25 @@ fn detect_language_name(text: &str) -> Option<String> {
 /// (`process_transcription_output` with `mode_id_override`).
 /// It receives a resolved `prompt` (already looked up by the caller) and
 /// executes it against the configured provider / embedded engine.
+///
+/// When `cancel` is provided:
+/// - Embedded LLM loading and inference are awaited to completion (never
+///   detached via `select!`), while `run_inference` checks `cancel` between
+///   tokens and exits early, keeping the pipeline busy until the blocking
+///   thread exits (#137).
+/// - Cloud HTTP requests are wrapped in `cancel.run(...)` so they abort
+///   immediately on cancel.
 async fn post_process_with_prompt(
     app: &AppHandle,
     settings: &AppSettings,
     transcription: &str,
     prompt: &str,
+    cancel: Option<&CancelToken>,
 ) -> Option<String> {
+    if cancel.is_some_and(CancelToken::is_cancelled) {
+        return None;
+    }
+
     if prompt.trim().is_empty() {
         debug!("post_process_with_prompt: prompt is empty, skipping");
         return None;
@@ -215,7 +317,8 @@ async fn post_process_with_prompt(
         use std::sync::Arc;
         let llm_manager = app.state::<Arc<crate::managers::llm::LlmManager>>();
 
-        // Load the active model on demand if not already loaded.
+        // Load the active model on demand if not already loaded. Awaited directly
+        // so its blocking load cannot be orphaned on cancel.
         if !llm_manager.is_model_loaded() {
             if let Some(active_id) = &settings.active_llm_model_id {
                 if let Err(e) = llm_manager.load_model(active_id).await {
@@ -228,10 +331,14 @@ async fn post_process_with_prompt(
             }
         }
 
+        if cancel.is_some_and(CancelToken::is_cancelled) {
+            return None;
+        }
+
         let system_prompt = build_system_prompt(prompt, transcription);
         let full_prompt = format!("{}\n\n{}", system_prompt, transcription);
-        return match llm_manager.run_inference(full_prompt).await {
-            Ok(result) => {
+        return match llm_manager.run_inference(full_prompt, cancel).await {
+            Ok(Some(result)) => {
                 let result = strip_invisible_chars(&result);
                 if result.trim().is_empty() {
                     None
@@ -243,6 +350,7 @@ async fn post_process_with_prompt(
                     Some(result)
                 }
             }
+            Ok(None) => None,
             Err(e) => {
                 log::error!("Embedded LLM inference failed: {}", e);
                 None
@@ -365,7 +473,7 @@ async fn post_process_with_prompt(
             "additionalProperties": false
         });
 
-        match crate::llm_client::send_chat_completion_with_schema(
+        let structured_fut = crate::llm_client::send_chat_completion_with_schema(
             crate::llm_client::ChatCompletionParams {
                 provider: provider.clone(),
                 api_key: api_key.clone(),
@@ -376,9 +484,15 @@ async fn post_process_with_prompt(
                 reasoning_effort: reasoning_effort.clone(),
                 reasoning: reasoning.clone(),
             },
-        )
-        .await
-        {
+        );
+        let structured_result = match cancel {
+            Some(c) => match c.run(structured_fut).await {
+                Some(res) => res,
+                None => return None,
+            },
+            None => structured_fut.await,
+        };
+        match structured_result {
             Ok(Some(content)) => {
                 // Parse the JSON response to extract the transcription field
                 match serde_json::from_str::<serde_json::Value>(&content) {
@@ -428,16 +542,26 @@ async fn post_process_with_prompt(
     }
     debug!("Processed prompt length: {} chars", processed_prompt.len());
 
-    match crate::llm_client::send_chat_completion(
+    if cancel.is_some_and(CancelToken::is_cancelled) {
+        return None;
+    }
+
+    let legacy_fut = crate::llm_client::send_chat_completion(
         &provider,
         api_key,
         &model,
         processed_prompt,
         reasoning_effort,
         reasoning,
-    )
-    .await
-    {
+    );
+    let legacy_result = match cancel {
+        Some(c) => match c.run(legacy_fut).await {
+            Some(res) => res,
+            None => return None,
+        },
+        None => legacy_fut.await,
+    };
+    match legacy_result {
         Ok(Some(content)) => {
             let content = strip_invisible_chars(&content);
             debug!(
@@ -468,6 +592,7 @@ async fn post_process_transcription(
     app: &AppHandle,
     settings: &AppSettings,
     transcription: &str,
+    cancel: Option<&CancelToken>,
 ) -> Option<String> {
     // Handle the embedded provider prompt resolution separately (same lookup as HTTP path below).
     if settings.post_process_provider_id == "embedded" {
@@ -492,7 +617,7 @@ async fn post_process_transcription(
                 return None;
             }
         };
-        return post_process_with_prompt(app, settings, transcription, &prompt).await;
+        return post_process_with_prompt(app, settings, transcription, &prompt, cancel).await;
     }
 
     let selected_prompt_id = match &settings.post_process_selected_prompt_id {
@@ -518,7 +643,7 @@ async fn post_process_transcription(
         }
     };
 
-    post_process_with_prompt(app, settings, transcription, &prompt).await
+    post_process_with_prompt(app, settings, transcription, &prompt, cancel).await
 }
 
 async fn maybe_convert_chinese_variant(
@@ -583,6 +708,24 @@ pub(crate) async fn process_transcription_output(
     post_process: bool,
     mode_id_override: Option<&str>,
 ) -> ProcessedTranscription {
+    process_transcription_output_cancellable(
+        app,
+        transcription,
+        post_process,
+        mode_id_override,
+        None,
+    )
+    .await
+    .expect("uncancellable post-processing always returns Some")
+}
+
+async fn process_transcription_output_cancellable(
+    app: &AppHandle,
+    transcription: &str,
+    post_process: bool,
+    mode_id_override: Option<&str>,
+    cancel: Option<&CancelToken>,
+) -> Option<ProcessedTranscription> {
     let settings = get_settings(app);
     let mut final_text = transcription.to_string();
     let mut post_processed_text: Option<String> = None;
@@ -593,19 +736,28 @@ pub(crate) async fn process_transcription_output(
         final_text = converted_text;
     }
 
+    if cancel.is_some_and(CancelToken::is_cancelled) {
+        return None;
+    }
+
     if post_process {
         if let Some(mode_id) = mode_id_override {
             // Smart mode path: branch on kind.
             match resolve_mode_prompt(&settings, mode_id) {
                 Some((_mode, prompt)) => {
                     // Rewrite kind: run inference with the mode's explicit prompt.
-                    match post_process_with_prompt(app, &settings, &final_text, &prompt).await {
+                    match post_process_with_prompt(app, &settings, &final_text, &prompt, cancel)
+                        .await
+                    {
                         Some(processed_text) => {
                             post_processed_text = Some(processed_text.clone());
                             final_text = processed_text;
                             post_process_prompt = Some(prompt);
                         }
                         None => {
+                            if cancel.is_some_and(CancelToken::is_cancelled) {
+                                return None;
+                            }
                             // No usable provider / model (e.g. no LLM configured).
                             // Keep the original transcription and flag the failure so
                             // the caller shows a hint pill.
@@ -625,12 +777,15 @@ pub(crate) async fn process_transcription_output(
                     let mode = settings.smart_modes.iter().find(|m| m.id == mode_id);
                     if let Some(mode) = mode {
                         if mode.kind == crate::settings::SmartModeKind::Translation {
-                            match run_translation(app, &settings, &final_text, mode).await {
+                            match run_translation(app, &settings, &final_text, mode, cancel).await {
                                 Some(translated) => {
                                     post_processed_text = Some(translated.clone());
                                     final_text = translated;
                                 }
                                 None => {
+                                    if cancel.is_some_and(CancelToken::is_cancelled) {
+                                        return None;
+                                    }
                                     // No usable provider / model: keep the original
                                     // transcription and flag the failure so the caller
                                     // surfaces a hint pill (+ in-app toast) rather than
@@ -654,7 +809,7 @@ pub(crate) async fn process_transcription_output(
             // "no usable model", so we don't flag it as a post-process failure
             // (that hint is reserved for smart modes, which always carry a prompt).
             if let Some(processed_text) =
-                post_process_transcription(app, &settings, &final_text).await
+                post_process_transcription(app, &settings, &final_text, cancel).await
             {
                 post_processed_text = Some(processed_text.clone());
                 final_text = processed_text;
@@ -668,25 +823,31 @@ pub(crate) async fn process_transcription_output(
                         post_process_prompt = Some(prompt.prompt.clone());
                     }
                 }
+            } else if cancel.is_some_and(CancelToken::is_cancelled) {
+                return None;
             }
         }
     } else if final_text != transcription {
         post_processed_text = Some(final_text.clone());
     }
 
-    ProcessedTranscription {
+    if cancel.is_some_and(CancelToken::is_cancelled) {
+        return None;
+    }
+
+    Some(ProcessedTranscription {
         final_text,
         post_processed_text,
         post_process_prompt,
         post_process_failed,
-    }
+    })
 }
 
 impl ShortcutAction for TranscribeAction {
     fn start(&self, app: &AppHandle, binding_id: &str, _shortcut_str: &str) {
         let start_time = Instant::now();
         debug!("TranscribeAction::start called for binding: {}", binding_id);
-        RECORDING_SESSION.fetch_add(1, Ordering::SeqCst);
+        let session = RECORDING_SESSION.fetch_add(1, Ordering::SeqCst) + 1;
 
         // Load model in the background
         let tm = app.state::<Arc<TranscriptionManager>>();
@@ -708,8 +869,14 @@ impl ShortcutAction for TranscribeAction {
         // is open (opened at this press, closed again after the dictation), on
         // their own thread, so the microphone opens at the same time. Whatever
         // the microphone hears until the sound has finished is discarded
-        // (`silence_input_for`), so the sound never reaches the transcription.
+        // (`silence_input_for`, installed before the cue is queued to the
+        // mixer), so the sound never reaches the transcription.
         let settings = get_settings(app);
+        rm.begin_mute_session(
+            session,
+            settings.mute_while_recording,
+            settings.audio_feedback,
+        );
         let start_id = begin_start_feedback();
         if settings.audio_feedback {
             let app_clone = app.clone();
@@ -721,11 +888,17 @@ impl ShortcutAction for TranscribeAction {
                     show_recording_overlay(&app_clone);
                     let overlay_shown = start_time.elapsed();
                     let sound = ready
-                        .then(|| play_feedback_sound(&app_clone, SoundType::Start))
+                        .then(|| {
+                            audio_feedback::play_feedback_sound_with(
+                                &app_clone,
+                                SoundType::Start,
+                                |duration| {
+                                    rm_clone
+                                        .silence_input_for(duration + START_SOUND_OUTPUT_LATENCY);
+                                },
+                            )
+                        })
                         .flatten();
-                    if let Some(duration) = sound {
-                        rm_clone.silence_input_for(duration + START_SOUND_OUTPUT_LATENCY);
-                    }
                     (overlay_shown, sound.map(|d| (d, start_time.elapsed())))
                 });
                 let ms = |d: Duration| d.as_secs_f64() * 1000.0;
@@ -747,7 +920,9 @@ impl ShortcutAction for TranscribeAction {
                     ),
                     None => debug!("Start feedback dropped: the dictation ended first"),
                 }
-                rm_clone.apply_mute();
+                if shown.is_some() {
+                    rm_clone.finish_start_sound_for_mute(session);
+                }
             });
         } else {
             show_start_feedback(start_id, || show_recording_overlay(app));
@@ -758,9 +933,7 @@ impl ShortcutAction for TranscribeAction {
         match rm.try_start_recording(&binding_id) {
             Ok(()) => {
                 debug!("Recording started in {:?}", recording_start_time.elapsed());
-                if !settings.audio_feedback {
-                    rm.apply_mute();
-                }
+                rm.mark_stream_ready_for_mute(session);
             }
             Err(e) => {
                 debug!("Failed to start recording: {}", e);
@@ -773,7 +946,8 @@ impl ShortcutAction for TranscribeAction {
             shortcut::register_cancel_shortcut(app);
         } else {
             // Starting failed (for example due to blocked microphone permissions).
-            // Revert UI state so we don't stay stuck in the recording overlay.
+            // Revert UI state and disarm any pending mute so we don't stay stuck.
+            rm.remove_mute();
             cancel_start_feedback();
             utils::hide_recording_overlay(app);
             change_tray_icon(app, TrayIconState::Idle);
@@ -867,6 +1041,7 @@ fn spawn_transcription_task(
 
     // Taken before the task starts, so a cancel that lands at any point after
     // this stop reaches it.
+    let session = RECORDING_SESSION.load(Ordering::SeqCst);
     let cancel = app.state::<DictationCancel>().token();
 
     tauri::async_runtime::spawn(async move {
@@ -888,6 +1063,11 @@ fn spawn_transcription_task(
         }
 
         if let Some(Err(e)) = &stopped {
+            if !cancel.try_commit() {
+                debug!("Dictation cancelled before reporting stalled recording");
+                tm.maybe_unload_immediately("cancellation");
+                return;
+            }
             // The stream stalled (#27). The recorder has been discarded and the
             // next recording opens a fresh stream.
             warn!(
@@ -916,6 +1096,10 @@ fn spawn_transcription_task(
             );
 
             if samples.is_empty() {
+                if !cancel.try_commit() {
+                    debug!("Dictation cancelled before reporting empty capture");
+                    return;
+                }
                 let cause = stats.empty_cause();
                 match empty_recording_notice(cause) {
                     Some((error_type, overlay_error)) => {
@@ -993,18 +1177,27 @@ fn spawn_transcription_task(
                             empty_transcription_notice(&transcription, stats.empty_cause());
 
                         if post_process {
-                            show_processing_overlay(&ah);
+                            transition_to_processing_overlay(
+                                || cancel.is_cancelled(),
+                                || show_processing_overlay(&ah),
+                                || {
+                                    if RECORDING_SESSION.load(Ordering::SeqCst) == session {
+                                        utils::hide_recording_overlay(&ah);
+                                    }
+                                },
+                            );
                         }
                         let mode_id_ref = mode_id_override.as_deref();
-                        // Dropped mid-flight on cancel, which aborts an LLM request.
-                        let processed = cancel
-                            .run(process_transcription_output(
-                                &ah,
-                                &transcription,
-                                post_process,
-                                mode_id_ref,
-                            ))
-                            .await;
+                        // Embedded inference awaits its blocking task to exit so
+                        // FinishGuard stays alive; HTTP requests abort via cancel.run.
+                        let processed = process_transcription_output_cancellable(
+                            &ah,
+                            &transcription,
+                            post_process,
+                            mode_id_ref,
+                            Some(&cancel),
+                        )
+                        .await;
                         let Some(processed) = processed.filter(|_| !cancel.is_cancelled()) else {
                             debug!(
                                 "Dictation cancelled during post-processing; discarding the result"
@@ -1013,41 +1206,48 @@ fn spawn_transcription_task(
                             return;
                         };
 
-                        // Save to history if WAV was saved
-                        if wav_saved {
-                            if let Err(err) = hm.save_entry(
-                                file_name,
-                                transcription,
-                                post_process,
-                                processed.post_processed_text.clone(),
-                                processed.post_process_prompt.clone(),
-                                Some(crate::file_transcription::duration_ms_for_samples(
-                                    sample_count,
-                                )),
-                            ) {
-                                error!("Failed to save history entry: {}", err);
-                            }
-                        }
+                        let pending_history = PendingHistory {
+                            hm,
+                            wav_saved,
+                            wav_path: wav_path_for_verify,
+                            file_name,
+                            transcription,
+                            post_process,
+                            post_processed_text: processed.post_processed_text,
+                            post_process_prompt: processed.post_process_prompt,
+                            sample_count,
+                        };
 
                         if processed.final_text.is_empty() {
-                            match empty_notice {
-                                Some((error_type, overlay_error)) => {
-                                    warn!(
-                                        "Transcription heard no words ({:?}: {stats}); nothing to paste",
-                                        stats.empty_cause()
-                                    );
-                                    let _ = ah.emit(
-                                        "recording-error",
-                                        RecordingErrorEvent {
-                                            error_type: error_type.to_string(),
-                                            detail: None,
-                                        },
-                                    );
-                                    flash_error_overlay(&ah, overlay_error);
-                                }
-                                None => utils::hide_recording_overlay(&ah),
-                            }
-                            change_tray_icon(&ah, TrayIconState::Idle);
+                            commit_or_discard_with(
+                                &cancel,
+                                pending_history,
+                                |history| {
+                                    history.save();
+                                    match empty_notice {
+                                        Some((error_type, overlay_error)) => {
+                                            warn!(
+                                                "Transcription heard no words ({:?}: {stats}); nothing to paste",
+                                                stats.empty_cause()
+                                            );
+                                            let _ = ah.emit(
+                                                "recording-error",
+                                                RecordingErrorEvent {
+                                                    error_type: error_type.to_string(),
+                                                    detail: None,
+                                                },
+                                            );
+                                            flash_error_overlay(&ah, overlay_error);
+                                        }
+                                        None => utils::hide_recording_overlay(&ah),
+                                    }
+                                    change_tray_icon(&ah, TrayIconState::Idle);
+                                },
+                                |history| {
+                                    debug!("Dictation cancelled before committing empty result; discarding recording");
+                                    history.discard();
+                                },
+                            );
                         } else {
                             let ah_clone = ah.clone();
                             let paste_time = Instant::now();
@@ -1056,59 +1256,83 @@ fn spawn_transcription_task(
                             // paste the raw transcription so the user keeps their text,
                             // then show a hint pill instead of a silent dismiss.
                             let post_process_failed = processed.post_process_failed;
-                            let session = RECORDING_SESSION.load(Ordering::SeqCst);
                             let cancel = cancel.clone();
                             let paste_job = move || {
-                                // Last check, on the thread that pastes: a cancel
-                                // clicked while the paste was being queued wins.
-                                if cancel.is_cancelled() {
-                                    debug!("Dictation cancelled before paste; not pasting");
-                                    return;
-                                }
-                                let pasted = match utils::paste(final_text, ah_clone.clone()) {
-                                    Ok(()) => {
-                                        debug!(
-                                            "Text pasted successfully in {:?}",
-                                            paste_time.elapsed()
-                                        );
-                                        Some(Instant::now())
-                                    }
-                                    Err(e) => {
-                                        error!("Failed to paste transcription: {}", e);
-                                        let _ = ah_clone.emit("paste-error", ());
-                                        None
-                                    }
-                                };
-                                // The end sound and the overlay's exit go together:
-                                // queue the sound (it does not wait), then hide.
-                                let sound_queued = match pasted {
-                                    Some(at)
-                                        if play_feedback_sound(&ah_clone, SoundType::End)
-                                            .is_some() =>
-                                    {
-                                        Some(at.elapsed())
-                                    }
-                                    _ => None,
-                                };
-                                if RECORDING_SESSION.load(Ordering::SeqCst) != session {
-                                    return;
-                                }
-                                if post_process_failed {
-                                    flash_error_overlay(
-                                        &ah_clone,
-                                        OverlayError::PostProcessUnavailable,
-                                    );
-                                } else {
-                                    utils::hide_recording_overlay(&ah_clone);
-                                }
-                                if let (Some(at), Some(queued)) = (pasted, sound_queued) {
-                                    debug!(
-                                        "End feedback after paste: sound queued {:.1} ms, overlay hidden {:.1} ms",
-                                        queued.as_secs_f64() * 1000.0,
-                                        at.elapsed().as_secs_f64() * 1000.0
-                                    );
-                                }
-                                change_tray_icon(&ah_clone, TrayIconState::Idle);
+                                // Single commit point for cancellation, paste, and
+                                // History/WAV persistence (#137): if cancel won
+                                // before this boundary, discard WAV and skip both
+                                // History and paste.
+                                commit_or_discard_with(
+                                    &cancel,
+                                    pending_history,
+                                    |history| {
+                                        // Persist History off the UI/paste thread once
+                                        // commit wins (even if paste itself fails, so
+                                        // the user never loses their dictated text).
+                                        tauri::async_runtime::spawn_blocking(move || {
+                                            history.save();
+                                        });
+
+                                        let paste_result =
+                                            utils::paste(final_text, ah_clone.clone());
+                                        let pasted = match &paste_result {
+                                            Ok(utils::PasteOutcome::Inserted) => {
+                                                debug!(
+                                                    "Text pasted successfully in {:?}",
+                                                    paste_time.elapsed()
+                                                );
+                                                Some(Instant::now())
+                                            }
+                                            Ok(utils::PasteOutcome::Skipped) => {
+                                                debug!(
+                                                    "Paste skipped (PasteMethod::None) in {:?}",
+                                                    paste_time.elapsed()
+                                                );
+                                                None
+                                            }
+                                            Err(e) => {
+                                                error!("Failed to paste transcription: {}", e);
+                                                let _ = ah_clone.emit("paste-error", ());
+                                                None
+                                            }
+                                        };
+                                        // The end sound and the overlay's exit go together:
+                                        // queue the sound only when text was actually
+                                        // inserted (it does not wait), then hide.
+                                        let sound_queued = if should_queue_end_sound(&paste_result)
+                                        {
+                                            pasted.and_then(|at| {
+                                                play_feedback_sound(&ah_clone, SoundType::End)
+                                                    .map(|_| at.elapsed())
+                                            })
+                                        } else {
+                                            None
+                                        };
+                                        if RECORDING_SESSION.load(Ordering::SeqCst) != session {
+                                            return;
+                                        }
+                                        if post_process_failed {
+                                            flash_error_overlay(
+                                                &ah_clone,
+                                                OverlayError::PostProcessUnavailable,
+                                            );
+                                        } else {
+                                            utils::hide_recording_overlay(&ah_clone);
+                                        }
+                                        if let (Some(at), Some(queued)) = (pasted, sound_queued) {
+                                            debug!(
+                                                "End feedback after paste: sound queued {:.1} ms, overlay hidden {:.1} ms",
+                                                queued.as_secs_f64() * 1000.0,
+                                                at.elapsed().as_secs_f64() * 1000.0
+                                            );
+                                        }
+                                        change_tray_icon(&ah_clone, TrayIconState::Idle);
+                                    },
+                                    |history| {
+                                        debug!("Dictation cancelled before paste; discarding recording");
+                                        history.discard();
+                                    },
+                                );
                             };
                             #[cfg(target_os = "linux")]
                             queue_paste(paste_job);
@@ -1121,35 +1345,47 @@ fn spawn_transcription_task(
                         }
                     }
                     Err(err) => {
-                        error!(
-                            "Transcription failed after {:?} ({} samples): {}",
-                            transcription_time.elapsed(),
+                        let pending_history = PendingHistory {
+                            hm,
+                            wav_saved,
+                            wav_path: wav_path_for_verify,
+                            file_name,
+                            transcription: String::new(),
+                            post_process,
+                            post_processed_text: None,
+                            post_process_prompt: None,
                             sample_count,
-                            err
-                        );
-                        // The entry keeps the recording with no text: History shows
-                        // it as failed, with Re-transcribe (e.g. after a model switch).
-                        if wav_saved {
-                            if let Err(save_err) = hm.save_entry(
-                                file_name,
-                                String::new(),
-                                post_process,
-                                None,
-                                None,
-                                Some(crate::file_transcription::duration_ms_for_samples(
+                        };
+                        commit_or_discard_with(
+                            &cancel,
+                            pending_history,
+                            |history| {
+                                error!(
+                                    "Transcription failed after {:?} ({} samples): {}",
+                                    transcription_time.elapsed(),
                                     sample_count,
-                                )),
-                            ) {
-                                error!("Failed to save failed history entry: {}", save_err);
-                            }
-                        }
-                        let _ = ah.emit("transcription-error", ());
-                        flash_error_overlay(&ah, OverlayError::TranscriptionFailed);
-                        change_tray_icon(&ah, TrayIconState::Idle);
+                                    err
+                                );
+                                // The entry keeps the recording with no text: History shows
+                                // it as failed, with Re-transcribe (e.g. after a model switch).
+                                history.save();
+                                let _ = ah.emit("transcription-error", ());
+                                flash_error_overlay(&ah, OverlayError::TranscriptionFailed);
+                                change_tray_icon(&ah, TrayIconState::Idle);
+                            },
+                            |history| {
+                                debug!("Dictation cancelled after failed transcription; discarding recording");
+                                history.discard();
+                            },
+                        );
                     }
                 }
             }
         } else {
+            if !cancel.try_commit() {
+                debug!("Dictation cancelled with no samples retrieved");
+                return;
+            }
             debug!("No samples retrieved from recording stop");
             utils::hide_recording_overlay(&ah);
             change_tray_icon(&ah, TrayIconState::Idle);
@@ -1233,6 +1469,7 @@ async fn run_translation(
     settings: &crate::settings::AppSettings,
     text: &str,
     mode: &crate::settings::SmartMode,
+    cancel: Option<&CancelToken>,
 ) -> Option<String> {
     let target = mode.target_language.as_ref()?;
     // The `${output}` placeholder is required: the legacy (non-structured) HTTP
@@ -1244,7 +1481,7 @@ async fn run_translation(
         "Translate the following text to {}. Output only the translation, no explanation or commentary.\n\n${{output}}",
         target.label
     );
-    post_process_with_prompt(app, settings, text, &prompt).await
+    post_process_with_prompt(app, settings, text, &prompt, cancel).await
 }
 
 /// Resolve which SmartMode and prompt text to use for a `mode_id_override`.
@@ -1431,5 +1668,119 @@ mod actions_tests {
     fn accidental_taps_stay_silent() {
         assert_eq!(empty_recording_notice(EmptyCapture::NoBuffers), None);
         assert_eq!(empty_recording_notice(EmptyCapture::TooShort), None);
+    }
+
+    // #137 (finding 6): cancel must win over the Processing overlay transition
+    // whether it arrives before or concurrently with showing Processing.
+    #[test]
+    fn processing_overlay_stays_hidden_when_cancelled_before_or_during_show() {
+        use std::cell::RefCell;
+        use std::sync::atomic::AtomicBool;
+
+        // Already cancelled before show: neither show nor hide runs.
+        let events = RefCell::new(Vec::new());
+        transition_to_processing_overlay(
+            || true,
+            || events.borrow_mut().push("show"),
+            || events.borrow_mut().push("hide"),
+        );
+        assert!(
+            events.borrow().is_empty(),
+            "must not show Processing after cancel"
+        );
+
+        // Cancel lands during show: hide must run right after show.
+        let cancelled = AtomicBool::new(false);
+        let events = RefCell::new(Vec::new());
+        transition_to_processing_overlay(
+            || cancelled.load(Ordering::SeqCst),
+            || {
+                events.borrow_mut().push("show");
+                cancelled.store(true, Ordering::SeqCst);
+            },
+            || events.borrow_mut().push("hide"),
+        );
+        assert_eq!(*events.borrow(), vec!["show", "hide"]);
+
+        // Not cancelled: show runs and hide does not.
+        let events = RefCell::new(Vec::new());
+        transition_to_processing_overlay(
+            || false,
+            || events.borrow_mut().push("show"),
+            || events.borrow_mut().push("hide"),
+        );
+        assert_eq!(*events.borrow(), vec!["show"]);
+    }
+
+    // #137 (finding 8): only an actual text insertion queues the end sound.
+    #[test]
+    fn end_sound_queues_only_when_text_was_actually_inserted() {
+        assert!(should_queue_end_sound(&Ok(utils::PasteOutcome::Inserted)));
+        assert!(!should_queue_end_sound(&Ok(utils::PasteOutcome::Skipped)));
+        assert!(!should_queue_end_sound(&Err("paste failed".to_string())));
+    }
+
+    // #137 (priority 2 / finding 7): a single commit point governs paste,
+    // History persistence, and WAV cleanup.
+    #[test]
+    fn cancel_before_commit_point_discards_wav_and_skips_history_and_paste() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let wav_path = dir.path().join("dictus-cancelled.wav");
+        std::fs::write(&wav_path, b"RIFFfake").unwrap();
+
+        let cancel = DictationCancel::new();
+        let token = cancel.token();
+        assert!(cancel.cancel());
+
+        let mut pasted = false;
+        let mut history_saved = false;
+        let committed = commit_or_discard(
+            &token,
+            || {
+                pasted = true;
+                history_saved = true;
+            },
+            || discard_cancelled_recording(true, &wav_path),
+        );
+
+        assert!(!committed);
+        assert!(!pasted, "cancelled dictation must never paste");
+        assert!(!history_saved, "cancelled dictation must not write History");
+        assert!(
+            !wav_path.exists(),
+            "cancelled dictation must delete its WAV"
+        );
+    }
+
+    #[test]
+    fn commit_before_cancel_persists_history_and_pastes_even_if_cancel_arrives_later() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let wav_path = dir.path().join("dictus-committed.wav");
+        std::fs::write(&wav_path, b"RIFFfake").unwrap();
+
+        let cancel = DictationCancel::new();
+        let token = cancel.token();
+
+        let mut pasted = false;
+        let mut history_saved = false;
+        let committed = commit_or_discard(
+            &token,
+            || {
+                // Even if cancel arrives right after commit, commit already won.
+                cancel.cancel();
+                pasted = true;
+                history_saved = true;
+            },
+            || discard_cancelled_recording(true, &wav_path),
+        );
+
+        assert!(committed);
+        assert!(pasted);
+        assert!(history_saved);
+        assert!(wav_path.exists(), "committed dictation must keep its WAV");
+        assert!(
+            !token.is_cancelled(),
+            "committed token must not flip to cancelled"
+        );
     }
 }

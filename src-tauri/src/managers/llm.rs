@@ -843,7 +843,15 @@ impl LlmManager {
         Ok(())
     }
 
-    pub async fn run_inference(&self, prompt: String) -> Result<String> {
+    pub async fn run_inference(
+        &self,
+        prompt: String,
+        cancel: Option<&crate::transcription_coordinator::CancelToken>,
+    ) -> Result<Option<String>> {
+        if cancel.is_some_and(crate::transcription_coordinator::CancelToken::is_cancelled) {
+            return Ok(None);
+        }
+
         let model_arc = {
             let guard = self.loaded_model.lock().unwrap();
             guard
@@ -853,7 +861,21 @@ impl LlmManager {
         };
         let backend = self.backend.clone();
 
-        let result = tokio::task::spawn_blocking(move || -> Result<String> {
+        let run_blocking_work = move |cancel_tok: Option<
+            crate::transcription_coordinator::CancelToken,
+        >|
+              -> Result<Option<String>> {
+            let is_cancelled = || {
+                cancel_tok
+                    .as_ref()
+                    .is_some_and(crate::transcription_coordinator::CancelToken::is_cancelled)
+            };
+
+            if is_cancelled() {
+                debug!("LLM inference cancelled before context creation");
+                return Ok(None);
+            }
+
             let started = Instant::now();
             let n_threads = (std::thread::available_parallelism()
                 .map(|n| n.get())
@@ -900,6 +922,11 @@ impl LlmManager {
                 .str_to_token(&formatted, AddBos::Always)
                 .map_err(|e| anyhow::anyhow!("Failed to tokenize prompt: {}", e))?;
 
+            if is_cancelled() {
+                debug!("LLM inference cancelled before prompt decode");
+                return Ok(None);
+            }
+
             let n_tokens = tokens_list.len();
             debug!(
                 "LLM inference: prompt={} chars, formatted={} chars, {} prompt tokens",
@@ -928,11 +955,19 @@ impl LlmManager {
 
             let max_tokens = 512usize;
             let mut output = String::new();
-            let mut pos = n_tokens as i32;
             let mut n_generated = 0usize;
             let mut hit_eog = false;
 
-            for _ in 0..max_tokens {
+            for pos in (n_tokens as i32..).take(max_tokens) {
+                if is_cancelled() {
+                    debug!(
+                        "LLM inference cancelled after {} tokens ({} ms)",
+                        n_generated,
+                        started.elapsed().as_millis()
+                    );
+                    return Ok(None);
+                }
+
                 let new_token = sampler.sample(&ctx, batch.n_tokens() - 1);
                 sampler.accept(new_token);
 
@@ -947,13 +982,21 @@ impl LlmManager {
                 output.push_str(&String::from_utf8_lossy(&token_bytes));
                 n_generated += 1;
 
+                if is_cancelled() {
+                    debug!(
+                        "LLM inference cancelled after {} tokens ({} ms)",
+                        n_generated,
+                        started.elapsed().as_millis()
+                    );
+                    return Ok(None);
+                }
+
                 batch.clear();
                 batch
                     .add(new_token, pos, &[0], true)
                     .map_err(|e| anyhow::anyhow!("Failed to add generated token: {}", e))?;
                 ctx.decode(&mut batch)
                     .map_err(|e| anyhow::anyhow!("Failed to decode generated token: {}", e))?;
-                pos += 1;
             }
 
             let elapsed = started.elapsed();
@@ -976,12 +1019,26 @@ impl LlmManager {
                 trimmed.chars().take(300).collect::<String>()
             );
 
-            Ok(trimmed.to_string())
-        })
-        .await
-        .map_err(|e| anyhow::anyhow!("Inference task panicked: {}", e))??;
+            Ok(Some(trimmed.to_string()))
+        };
 
-        self.touch_activity();
+        let result = match cancel {
+            Some(tok) => match tok
+                .run_blocking(move |t| run_blocking_work(Some(t)))
+                .await
+                .map_err(|e| anyhow::anyhow!("Inference task panicked: {}", e))?
+            {
+                Some(res) => res?,
+                None => None,
+            },
+            None => tokio::task::spawn_blocking(move || run_blocking_work(None))
+                .await
+                .map_err(|e| anyhow::anyhow!("Inference task panicked: {}", e))??,
+        };
+
+        if result.is_some() {
+            self.touch_activity();
+        }
         Ok(result)
     }
 
