@@ -1,28 +1,34 @@
 warning: dictus@0.3.1: Building with Apple Intelligence support.
 warning: dictus@0.3.1: Generated tray translations: 20 languages, 7 fields
-   Compiling dictus v0.3.1 (/Users/pierre/.t3/worktrees/dictus-desktop/fix-137-cancel-commit-o-ca1d858a605f88a4/src-tauri)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.66s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.91s
 warning: the following packages contain code that will be rejected by a future version of Rust: block v0.1.6
 note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
      Running unittests src/lib.rs (target/debug/build/dictus/9612f96afe1131f4/out/dictus_app_lib-9612f96afe1131f4)
 
-running 16 tests
-test clipboard::tests::active_paste_methods_report_inserted ... ok
-test clipboard::tests::paste_method_none_reports_skipped ... ok
-test audio_feedback::tests::mask_is_not_installed_when_cue_preparation_fails ... ok
+running 23 tests
 test actions::actions_tests::end_sound_queues_only_when_text_was_actually_inserted ... ok
 test actions::actions_tests::processing_overlay_stays_hidden_when_cancelled_before_or_during_show ... ok
 test audio_feedback::tests::mask_is_installed_before_start_cue_is_enqueued ... ok
+test audio_feedback::tests::mask_is_not_installed_when_cue_preparation_fails ... ok
+test clipboard::tests::insertion_error_returns_err_and_skips_follow_up_actions ... ok
+test clipboard::tests::active_paste_methods_report_inserted ... ok
+test clipboard::tests::paste_method_none_reports_skipped ... ok
+test clipboard::tests::successful_insertion_followed_by_clipboard_copy_error_preserves_inserted_outcome ... ok
 test managers::audio::mute_tests::late_sound_from_previous_session_cannot_mute_new_session ... ok
 test managers::audio::mute_tests::mute_applies_immediately_when_audio_feedback_is_disabled ... ok
+test managers::audio::mute_tests::lazy_close_racing_with_start_cannot_clear_new_mute_session ... ok
 test managers::audio::mute_tests::mute_applies_only_after_both_stream_and_sound_regardless_of_order ... ok
-test managers::audio::mute_tests::stop_or_cancel_during_start_sound_prevents_late_mute ... ok
 test managers::audio::mute_tests::mute_stays_off_when_setting_is_disabled ... ok
-test transcription_coordinator::cancel_tests::commit_point_is_mutually_exclusive_with_cancel ... ok
+test managers::audio::mute_tests::stop_or_cancel_during_start_sound_prevents_late_mute ... ok
+test managers::audio::mute_tests::cancel_clears_mute_before_idle_and_blocks_waking_cue_during_recorder_shutdown ... ok
 test transcription_coordinator::cancel_tests::cancel_before_blocking_work_never_spawns_it ... ok
-test actions::actions_tests::commit_before_cancel_persists_history_and_pastes_even_if_cancel_arrives_later ... ok
+test transcription_coordinator::cancel_tests::commit_point_is_mutually_exclusive_with_cancel ... ok
 test actions::actions_tests::cancel_before_commit_point_discards_wav_and_skips_history_and_paste ... ok
+test actions::actions_tests::staged_wav_cleans_up_partial_file_after_failed_write_and_cancel ... ok
+test actions::actions_tests::commit_before_cancel_persists_history_and_pastes_even_if_cancel_arrives_later ... ok
+test actions::actions_tests::rejected_paste_dispatch_still_commits_history_or_discards_on_cancel ... ok
+test actions::actions_tests::two_staged_wavs_with_same_timestamp_do_not_collide_or_overwrite ... ok
 test transcription_coordinator::cancel_tests::cancel_during_blocking_work_waits_for_worker_before_releasing_guard ... ok
 
-test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 259 filtered out; finished in 0.10s
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 259 filtered out; finished in 0.10s
 
