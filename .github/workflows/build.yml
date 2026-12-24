@@ -46,6 +46,10 @@ on:
 
 env:
   TSC_VERSION: "0.9.0"
+  # Vulkan SDK for Windows, x64 and ARM64. When changing the version, take the new
+  # ARM64 checksum from https://sdk.lunarg.com/sdk/sha/<version>/warm/InstallVulkanARM64-<version>.exe.txt
+  WINDOWS_VULKAN_SDK_VERSION: "1.4.309.0"
+  WINDOWS_ARM64_VULKAN_SDK_SHA256: "1b083f5f824d4f667ff92d0e01a0651f05fae5c89cd27d0d44c9bbaa32588e00"
 
 jobs:
   build:
@@ -142,11 +146,11 @@ jobs:
         if: contains(inputs.platform, 'windows') && !contains(inputs.target, 'aarch64')
         uses: humbletim/install-vulkan-sdk@v1.2
         with:
-          version: 1.4.309.0
+          version: ${{ env.WINDOWS_VULKAN_SDK_VERSION }}
           cache: true
 
       # humbletim/install-vulkan-sdk@v1.2 cannot target Windows ARM64 yet.
-      # Download prebuilt binaries (Bin) + build headers/libs from source.
+      # Build headers/libs from source + download prebuilt binaries (Bin).
       # See https://github.com/humbletim/install-vulkan-sdk/pull/22 for prebuilt ARM64 support progress.
       - name: Prepare Vulkan SDK env (Windows ARM64)
         if: contains(inputs.platform, 'windows') && contains(inputs.target, 'aarch64')
@@ -155,28 +159,6 @@ jobs:
           $sdkDir = Join-Path $env:GITHUB_WORKSPACE "VULKAN_SDK"
           New-Item -ItemType Directory -Force -Path $sdkDir | Out-Null
           Add-Content -Path $env:GITHUB_ENV -Value "VULKAN_SDK=$sdkDir"
-
-      - name: Download Vulkan SDK binaries (Windows ARM64)
-        if: contains(inputs.platform, 'windows') && contains(inputs.target, 'aarch64')
-        shell: pwsh
-        run: |
-          $url = "https://sdk.lunarg.com/sdk/download/1.4.309.0/warm/InstallVulkanARM64-1.4.309.0.exe"
-          $outFile = "vulkan_sdk_arm.exe"
-          Write-Host "Downloading Vulkan SDK binaries from $url"
-          Invoke-WebRequest -Uri $url -OutFile $outFile
-
-      - name: Extract Vulkan SDK binaries (Windows ARM64)
-        if: contains(inputs.platform, 'windows') && contains(inputs.target, 'aarch64')
-        shell: pwsh
-        run: |
-          $sdkDir = $env:VULKAN_SDK
-          $sevenZip = (Get-Command 7z.exe -ErrorAction Stop).Source
-          Write-Host "Extracting binaries to $sdkDir"
-          & $sevenZip x "./vulkan_sdk_arm.exe" "-o$sdkDir" -aoa
-          $binPath = Join-Path $sdkDir "Bin"
-          Add-Content -Path $env:GITHUB_PATH -Value $binPath
-          Write-Host "Verifying glslc..."
-          & (Join-Path $binPath "glslc.exe") --version
 
       # setup-vulkan-sdk runs `unzip -d DIR FILE` (for ninja-win.zip) on a cache
       # miss, but the windows-11-arm image dropped unzip from Git Bash (20261207).
@@ -206,13 +188,46 @@ jobs:
           cygpath -w "$shim_dir" >> "$GITHUB_PATH"
           echo "unzip shim installed in $shim_dir"
 
+      # The cache of this action covers the whole VULKAN_SDK directory and is saved
+      # at the end of the job, so it also holds the binaries added by the next step.
+      # Its key follows the SDK version.
       - name: Build Vulkan SDK headers and libs (Windows ARM64)
         if: contains(inputs.platform, 'windows') && contains(inputs.target, 'aarch64')
         uses: humbletim/setup-vulkan-sdk@v1.2.1
         with:
-          vulkan-query-version: 1.4.309.0
+          vulkan-query-version: ${{ env.WINDOWS_VULKAN_SDK_VERSION }}
           vulkan-components: Vulkan-Headers, Vulkan-Loader
           vulkan-use-cache: true
+
+      - name: Install Vulkan SDK binaries (Windows ARM64)
+        if: contains(inputs.platform, 'windows') && contains(inputs.target, 'aarch64')
+        shell: pwsh
+        run: |
+          $sdkDir = Join-Path $env:GITHUB_WORKSPACE "VULKAN_SDK"
+          $binPath = Join-Path $sdkDir "Bin"
+          $glslc = Join-Path $binPath "glslc.exe"
+          if (Test-Path $glslc) {
+            Write-Host "Vulkan SDK binaries restored from the cache, no download needed"
+          } else {
+            $version = $env:WINDOWS_VULKAN_SDK_VERSION
+            $url = "https://sdk.lunarg.com/sdk/download/$version/warm/InstallVulkanARM64-$version.exe"
+            $installer = Join-Path $env:RUNNER_TEMP "vulkan_sdk_arm.exe"
+            Write-Host "Downloading Vulkan SDK binaries from $url"
+            Invoke-WebRequest -Uri $url -OutFile $installer
+            $sha256 = (Get-FileHash -Algorithm SHA256 $installer).Hash
+            if ($sha256 -ne $env:WINDOWS_ARM64_VULKAN_SDK_SHA256) {
+              throw "Vulkan SDK $version checksum mismatch: expected $env:WINDOWS_ARM64_VULKAN_SDK_SHA256, got $sha256"
+            }
+            $sevenZip = (Get-Command 7z.exe -ErrorAction Stop).Source
+            Write-Host "Extracting binaries to $sdkDir"
+            # -aos: keep the headers and libs built from source by the previous step
+            & $sevenZip x $installer "-o$sdkDir" -aos
+            if ($LASTEXITCODE -ne 0) { throw "7z failed with exit code $LASTEXITCODE" }
+            Remove-Item $installer
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value $binPath
+          Write-Host "Verifying glslc..."
+          & $glslc --version
 
       - name: Cache trusted-signing-cli
         if: contains(inputs.platform, 'windows') && inputs.sign-binaries
