@@ -34,16 +34,19 @@
   flex-shrink: 0;
 }
 
-/* The pill and the cancel circle fade in and out as one (#135). */
+/* The pill and the cancel circle fade in and out as one (#135). Once hidden, the
+   shell takes no clicks: the native window stays mapped for up to 1.1 s. */
 .overlay-shell {
   display: flex;
   align-items: center;
   opacity: 0;
+  pointer-events: none;
   transition: opacity 300ms ease-out;
 }
 
 .overlay-shell.fade-in {
   opacity: 1;
+  pointer-events: auto;
 }
 
 .transcribing-text {
