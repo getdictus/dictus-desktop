@@ -28,8 +28,9 @@ pub fn clean(raw: &str, run: &EngineRun, settings: &AppSettings) -> String {
 
     let filtered = filter_transcription_output(
         &corrected,
-        &settings.app_language,
+        if run.translated { "en" } else { run.language },
         &settings.custom_filler_words,
+        &settings.custom_words,
     );
 
     spoken_punctuation::apply(&filtered, run.language, run.translated)
@@ -122,6 +123,20 @@ mod tests {
             dictate("Ouvre Hum euh maintenant.", "fr", &settings),
             "Ouvre Hum maintenant."
         );
+    }
+
+    #[test]
+    fn the_custom_filler_list_still_decides() {
+        let with_list = |list: &[&str]| AppSettings {
+            custom_filler_words: Some(list.iter().map(|w| w.to_string()).collect()),
+            ..settings("en")
+        };
+        let raw = "Je pense euh genre que oui.";
+        assert_eq!(
+            dictate(raw, "fr", &with_list(&["genre"])),
+            "Je pense euh que oui."
+        );
+        assert_eq!(dictate(raw, "fr", &with_list(&[])), raw);
     }
 
     #[test]
