@@ -1,0 +1,17 @@
+webkit 26.0; stored pack bois
+group name: null
+Tab 1: focus=More information (button) chosen=Wood
+Tab 2: focus=Wood (radio) chosen=Wood
+Tab 3: focus=Preview Wood (button) chosen=Wood
+Tab 4: focus=Synth (radio) chosen=Wood
+Tab 5: focus=Preview Synth (button) chosen=Wood
+Tab 6: focus=Minimal (radio) chosen=Wood
+Tab 7: focus=Preview Minimal (button) chosen=Wood
+Tab 8: focus=after (button) chosen=Wood
+ArrowRight: focus=Wood (radio) chosen=Wood
+ArrowDown: focus=Wood (radio) chosen=Wood
+ArrowRight: focus=Wood (radio) chosen=Wood
+ArrowLeft: focus=Wood (radio) chosen=Wood
+ArrowUp: focus=Wood (radio) chosen=Wood
+saved: []
+Tab: focus=Preview Wood (button) chosen=Wood

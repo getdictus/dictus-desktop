@@ -1,0 +1,13 @@
+webkit 26.0; stored pack bois
+group name: Sound Pack
+Tab 1: focus=More information (button) chosen=Wood
+Tab 2: focus=Wood (radio) chosen=Wood
+Tab 3: focus=Preview Wood (button) chosen=Wood
+Tab 4: focus=after (button) chosen=Wood
+ArrowRight: focus=Synth (radio) chosen=Synth
+ArrowDown: focus=Minimal (radio) chosen=Minimal
+ArrowRight: focus=Wood (radio) chosen=Wood
+ArrowLeft: focus=Minimal (radio) chosen=Minimal
+ArrowUp: focus=Synth (radio) chosen=Synth
+saved: ["synthe","minimal","bois","minimal","synthe"]
+Tab: focus=Preview Synth (button) chosen=Synth
