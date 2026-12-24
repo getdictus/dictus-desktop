@@ -5,8 +5,10 @@
 #   scripts/heavy.sh <command> [args...]
 #
 #   HEAVY_LOCK_FILE    lock file                                            /tmp/dictus-gradle.lock
-#   HEAVY_MIN_FREE_MB  MemAvailable needed to start, in MB (0: no check)    4096
+#   HEAVY_MIN_FREE_MB  MemAvailable needed to start, in MB (0: no check)    6144
 #   HEAVY_WAIT_SECS    longest total wait, lock and RAM together            1800
+#
+# 6144 because a cold debug build of this app peaks at 4.7 GB, of which one C++ compiler process takes 4.5.
 #
 # Exit codes: the command's own; 75 when the wait ran out (command not started); 64 for a usage error;
 # 73 when the lock file cannot be opened.
@@ -22,7 +24,7 @@ EXIT_TIMEOUT=75
 say() { echo "heavy.sh: $*" >&2; }
 
 lock_file="${HEAVY_LOCK_FILE:-/tmp/dictus-gradle.lock}"
-min_free_mb="${HEAVY_MIN_FREE_MB:-4096}"
+min_free_mb="${HEAVY_MIN_FREE_MB:-6144}"
 wait_secs="${HEAVY_WAIT_SECS:-1800}"
 meminfo="${HEAVY_TEST_MEMINFO:-/proc/meminfo}" # for scripts/heavy_test.py only
 
