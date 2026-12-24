@@ -508,6 +508,145 @@ mod tests {
         assert_eq!(result, "um I think this works");
     }
 
+    /// Filters with the default list of `lang` and no custom word.
+    fn filter(text: &str, lang: &str) -> String {
+        filter_transcription_output(text, lang, &None)
+    }
+
+    #[test]
+    fn hesitations_french_each_sound_and_elongation() {
+        for sound in [
+            "euh", "euhh", "euuuh", "Euh", "EUH", "heu", "heuuu", "hum", "hummm", "huum", "hm",
+            "hmm", "hmmm", "mmh", "mmhh", "mmmh",
+        ] {
+            for lang in ["fr", "fr-CA", "auto"] {
+                assert_eq!(
+                    filter(&format!("je {sound} pense"), lang),
+                    "je pense",
+                    "{sound} in {lang}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn hesitations_english_each_sound_and_elongation() {
+        for sound in [
+            "uh", "uhhh", "uuuh", "Uh", "UH", "um", "ummm", "uuum", "erm", "ermm", "uhm", "uhmm",
+        ] {
+            for lang in ["en", "en-US", "auto"] {
+                assert_eq!(
+                    filter(&format!("I {sound} think"), lang),
+                    "I think",
+                    "{sound} in {lang}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn hesitations_follow_the_known_language() {
+        assert_eq!(filter("je um pense", "fr"), "je um pense");
+        assert_eq!(filter("I euh think", "en"), "I euh think");
+        assert_eq!(filter("tenho um gato", "pt"), "tenho um gato");
+    }
+
+    macro_rules! never_removed {
+        ($($name:ident: $word:literal),* $(,)?) => {$(
+            #[test]
+            fn $name() {
+                for lang in ["fr", "en", "auto"] {
+                    for text in [
+                        format!("{} c'est ok", $word),
+                        format!("c'est, {}, ok", $word),
+                        format!("c'est ok {}.", $word),
+                    ] {
+                        assert_eq!(filter(&text, lang), text, "in {lang}");
+                    }
+                }
+            }
+        )*};
+    }
+
+    never_removed! {
+        hesitations_keep_ben: "ben",
+        hesitations_keep_bah: "bah",
+        hesitations_keep_hein: "hein",
+        hesitations_keep_bon: "bon",
+        hesitations_keep_voila: "voilà",
+        hesitations_keep_tu_vois: "tu vois",
+        hesitations_keep_en_fait: "en fait",
+        hesitations_keep_like: "like",
+        hesitations_keep_you_know: "you know",
+        // Removed from English dictations before #146.
+        hesitations_keep_ah: "ah",
+        hesitations_keep_eh: "eh",
+        hesitations_keep_ha: "ha",
+        hesitations_keep_mm: "mm",
+    }
+
+    #[test]
+    fn hesitations_only_whole_words() {
+        for text in [
+            "l'humain est heureux",
+            "un humus humide",
+            "the umbrella and the album",
+            "uh-huh, that is it",
+            "visit www.uh.edu today",
+        ] {
+            assert_eq!(filter(text, "auto"), text);
+        }
+    }
+
+    #[test]
+    fn hesitations_punctuation_and_capitals() {
+        for (text, expected) in [
+            // Start
+            ("Euh, je pense", "Je pense"),
+            ("Euh je pense", "Je pense"),
+            ("Euh... je pense", "Je pense"),
+            ("Euh, hum, je pense", "Je pense"),
+            ("Euh, écoute", "Écoute"),
+            ("euh je pense", "je pense"),
+            ("Euh, 3 pommes", "3 pommes"),
+            ("Euh, iPhone ou Mac", "iPhone ou Mac"),
+            ("C'est bon. Euh, je pense", "C'est bon. Je pense"),
+            ("Tu viens ? Euh, je pense", "Tu viens ? Je pense"),
+            ("Il dit « Euh, je pense »", "Il dit « Je pense »"),
+            // Middle
+            ("un petit, euh, peut-être", "un petit, peut-être"),
+            ("un petit euh, peut-être", "un petit peut-être"),
+            ("un petit, euh peut-être", "un petit, peut-être"),
+            ("un petit, euh, hum, peut-être", "un petit, peut-être"),
+            ("un petit euh... peut-être", "un petit peut-être"),
+            ("un petit… euh… peut-être", "un petit… peut-être"),
+            ("un petit — euh — peut-être", "un petit — peut-être"),
+            ("un petit, Euh, peut-être", "un petit, peut-être"),
+            ("il dit euh : voilà", "il dit : voilà"),
+            ("un mot (euh, rare) ici", "un mot (rare) ici"),
+            // End
+            ("bon euh.", "bon."),
+            ("bon, euh.", "bon."),
+            ("bon euh", "bon"),
+            ("bon, euh", "bon"),
+            ("bon, euh,", "bon"),
+            ("bon, euh...", "bon..."),
+            ("bon. Euh.", "bon."),
+            ("tu viens, euh ?", "tu viens ?"),
+            ("tu viens euh?", "tu viens?"),
+            ("bon euh. Hum, je pense", "bon. Je pense"),
+            // Nothing else
+            ("Euh... hum.", ""),
+            ("Euh.", ""),
+            ("Hmm, euh", ""),
+            ("...", "..."),
+        ] {
+            for lang in ["fr", "auto"] {
+                assert_eq!(filter(text, lang), expected, "{text:?} in {lang}");
+            }
+        }
+    }
+
     #[test]
     fn test_apply_custom_words_ngram_two_words() {
         let text = "il cui nome è Charge B, che permette";
