@@ -1,0 +1,6 @@
+fix, load 7.66
+key-call     40 ms: apart, cancel logged before the app saw the press: 4, microphone on in 3
+key-call     40 ms: valid 20, cancel received 16, microphone still on 2 s later 0 of 16; pasted 0, other changes []
+key-call     80 ms: valid 20, cancel received 20, microphone still on 2 s later 0 of 20; pasted 0, other changes []
+key-call: starts skipped 0, undone 30
+key-call: 40 attempts, invalid 0 [], not idle after the clean-up cancel 0

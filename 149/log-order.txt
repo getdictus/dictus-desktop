@@ -1,0 +1,33 @@
+# #143 before the fix (941137ba), signal, cancel 0 ms after the press: the cancel completes, then the recording starts
+[2026-12-24][19:23:00][dictus_app_lib::signal_handle][DEBUG] Received SIGUSR2
+[2026-12-24][19:23:00][dictus_app_lib::actions][DEBUG] TranscribeAction::start called for binding: transcribe
+[2026-12-24][19:23:00][dictus_app_lib::utils][INFO] Initiating operation cancellation...
+[2026-12-24][19:23:00][dictus_app_lib::utils][INFO] Operation cancellation completed - returned to idle state
+[2026-12-24][19:23:00][dictus_app_lib::managers::audio][DEBUG] Recording started for binding transcribe
+[2026-12-24][19:23:00][dictus_app_lib::audio_feedback][WARN] Feedback output not open after 300 ms
+[2026-12-24][19:23:00][dictus_app_lib::actions][DEBUG] Start feedback after press: overlay shown 313.1 ms, no start sound (output ready: false, 312.5 
+
+# #143 after the fix (824b06a), same attempt: the start is undone and the microphone stops
+[2026-12-24][21:18:05][dictus_app_lib::signal_handle][DEBUG] Received SIGUSR2
+[2026-12-24][21:18:05][dictus_app_lib::actions][DEBUG] TranscribeAction::start called for binding: transcribe
+[2026-12-24][21:18:05][dictus_app_lib::utils][INFO] Initiating operation cancellation...
+[2026-12-24][21:18:05][dictus_app_lib::utils][INFO] Operation cancellation completed - returned to idle state
+[2026-12-24][21:18:06][dictus_app_lib::managers::audio][DEBUG] Recording started for binding transcribe
+[2026-12-24][21:18:06][dictus_app_lib::transcription_coordinator][DEBUG] Start undone: cancelled while it ran
+[2026-12-24][21:18:06][dictus_app_lib::managers::audio][DEBUG] Microphone stream stopped
+[2026-12-24][21:18:06][dictus_app_lib::audio_feedback][WARN] Feedback output not open after 300 ms
+[2026-12-24][21:18:06][dictus_app_lib::actions][DEBUG] Start feedback dropped: the dictation ended first
+[2026-12-24][21:18:08][dictus_app_lib::utils][INFO] Initiating operation cancellation...
+[2026-12-24][21:18:08][dictus_app_lib::utils][INFO] Operation cancellation completed - returned to idle state
+[2026-12-24][21:18:09][dictus_app_lib::signal_handle][DEBUG] Received SIGUSR2
+[2026-12-24][21:18:09][dictus_app_lib::actions][DEBUG] TranscribeAction::start called for binding: transcribe
+[2026-12-24][21:18:09][dictus_app_lib::utils][INFO] Initiating operation cancellation...
+[2026-12-24][21:18:09][dictus_app_lib::utils][INFO] Operation cancellation completed - returned to idle state
+
+# #143 after the fix, shortcut then D-Bus cancel at 0 ms: the cancel is logged before the app sees the key (counted apart)
+[2026-12-24][21:22:15][dictus_app_lib::utils][INFO] Initiating operation cancellation...
+[2026-12-24][21:22:15][dictus_app_lib::utils][INFO] Operation cancellation completed - returned to idle state
+[2026-12-24][21:22:15][dictus_app_lib::actions][DEBUG] TranscribeAction::start called for binding: transcribe
+[2026-12-24][21:22:15][dictus_app_lib::managers::audio][DEBUG] Recording started for binding transcribe
+[2026-12-24][21:22:15][dictus_app_lib::audio_feedback][WARN] Feedback output not open after 300 ms
+[2026-12-24][21:22:15][dictus_app_lib::actions][DEBUG] Start feedback after press: overlay shown 308.4 ms, no start sound (output ready: false, 308.0 

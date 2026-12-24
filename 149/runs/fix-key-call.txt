@@ -1,0 +1,17 @@
+fix key-call, load 1.73
+key-call      0 ms: apart, cancel logged before the app saw the press: 10, microphone on in 10
+key-call      0 ms: valid 10, cancel received 0, microphone still on 2 s later 0 of 0; pasted 0, other changes []
+key-call      5 ms: apart, cancel logged before the app saw the press: 7, microphone on in 7
+key-call      5 ms: valid 10, cancel received 3, microphone still on 2 s later 0 of 3; pasted 0, other changes []
+key-call     10 ms: apart, cancel logged before the app saw the press: 8, microphone on in 8
+key-call     10 ms: valid 10, cancel received 2, microphone still on 2 s later 0 of 2; pasted 0, other changes []
+key-call     20 ms: apart, cancel logged before the app saw the press: 8, microphone on in 8
+key-call     20 ms: valid 10, cancel received 2, microphone still on 2 s later 0 of 2; pasted 0, other changes []
+key-call     40 ms: apart, cancel logged before the app saw the press: 3, microphone on in 3
+key-call     40 ms: valid 10, cancel received 7, microphone still on 2 s later 0 of 7; pasted 0, other changes []
+key-call     80 ms: apart, cancel logged before the app saw the press: 1, microphone on in 1
+key-call     80 ms: valid 10, cancel received 9, microphone still on 2 s later 0 of 9; pasted 0, other changes []
+key-call    150 ms: valid 10, cancel received 10, microphone still on 2 s later 0 of 10; pasted 0, other changes []
+key-call: starts skipped 0, undone 21
+key-call: 70 attempts, invalid 0 [], not idle after the clean-up cancel 1
+SIGUSR1 seen: 0

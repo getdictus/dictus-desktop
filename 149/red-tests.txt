@@ -1,0 +1,32 @@
+running 3 tests
+test transcription_coordinator::start_request_tests::only_presses_older_than_the_cancel_are_dropped ... FAILED
+test transcription_coordinator::start_request_tests::cancel_before_the_microphone_opens_stops_the_recording ... FAILED
+test transcription_coordinator::start_request_tests::cancel_while_the_press_is_queued_never_opens_the_microphone ... FAILED
+
+failures:
+
+---- transcription_coordinator::start_request_tests::only_presses_older_than_the_cancel_are_dropped stdout ----
+
+thread 'transcription_coordinator::start_request_tests::only_presses_older_than_the_cancel_are_dropped' (3613878) panicked at src/transcription_coordinator.rs:890:9:
+assertion failed: !recorder.lifecycle.is_recording()
+
+---- transcription_coordinator::start_request_tests::cancel_before_the_microphone_opens_stops_the_recording stdout ----
+
+thread 'transcription_coordinator::start_request_tests::cancel_before_the_microphone_opens_stops_the_recording' (3613876) panicked at src/transcription_coordinator.rs:870:9:
+assertion failed: !recorder.lifecycle.is_recording()
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- transcription_coordinator::start_request_tests::cancel_while_the_press_is_queued_never_opens_the_microphone stdout ----
+
+thread 'transcription_coordinator::start_request_tests::cancel_while_the_press_is_queued_never_opens_the_microphone' (3613877) panicked at src/transcription_coordinator.rs:854:9:
+assertion `left == right` failed
+  left: 1
+ right: 0
+
+
+failures:
+    transcription_coordinator::start_request_tests::cancel_before_the_microphone_opens_stops_the_recording
+    transcription_coordinator::start_request_tests::cancel_while_the_press_is_queued_never_opens_the_microphone
+    transcription_coordinator::start_request_tests::only_presses_older_than_the_cancel_are_dropped
+
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 283 filtered out; finished in 0.00s

@@ -1,0 +1,15 @@
+pr143b key-hold, load 3.50
+key-hold      0 ms: valid 10, cancel received 0, microphone still on 2 s later 0 of 0; no cancel received 10 (microphone on in 10); pasted 0, other changes []
+key-hold      5 ms: valid 10, cancel received 0, microphone still on 2 s later 0 of 0; no cancel received 10 (microphone on in 10); pasted 0, other changes []
+key-hold     10 ms: valid 10, cancel received 0, microphone still on 2 s later 0 of 0; no cancel received 10 (microphone on in 10); pasted 0, other changes []
+key-hold     20 ms: valid 10, cancel received 0, microphone still on 2 s later 0 of 0; no cancel received 10 (microphone on in 10); pasted 0, other changes []
+key-hold     40 ms: valid 10, cancel received 0, microphone still on 2 s later 0 of 0; no cancel received 10 (microphone on in 10); pasted 0, other changes []
+key-hold     80 ms: valid 10, cancel received 0, microphone still on 2 s later 0 of 0; no cancel received 10 (microphone on in 10); pasted 0, other changes []
+key-hold    150 ms: valid 10, cancel received 0, microphone still on 2 s later 0 of 0; no cancel received 10 (microphone on in 10); pasted 0, other changes []
+key-hold: starts skipped 0, undone 0
+key-hold: 70 attempts, invalid 0 [], not idle after the clean-up cancel 0
+key-hold    500 ms: valid 3, cancel received 0, microphone still on 2 s later 0 of 0; no cancel received 3 (microphone on in 3); pasted 0, other changes []
+key-hold   1000 ms: valid 3, cancel received 0, microphone still on 2 s later 0 of 0; no cancel received 3 (microphone on in 3); pasted 0, other changes []
+key-hold: starts skipped 0, undone 0
+key-hold: 6 attempts, invalid 0 [], not idle after the clean-up cancel 0
+SIGUSR1 seen: 0

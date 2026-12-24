@@ -1,0 +1,27 @@
+{
+ "press, cancel, press again 50 ms later: records": "5 of 5",
+ "press, cancel, press again 100 ms later: records": "5 of 5",
+ "press, cancel, press again 300 ms later: records": "5 of 5",
+ "press, cancel, press again 1000 ms later: records": "5 of 5",
+ "cancel while idle, then press: records": "5 of 5",
+ "normal dictations": [
+  {
+   "pasted": true,
+   "chars": 75,
+   "history": 1,
+   "wavs": 1
+  },
+  {
+   "pasted": true,
+   "chars": 75,
+   "history": 1,
+   "wavs": 1
+  },
+  {
+   "pasted": true,
+   "chars": 75,
+   "history": 1,
+   "wavs": 1
+  }
+ ]
+}

@@ -1,0 +1,3 @@
+smart         0 ms: valid 10, cancel received 10, microphone still on 2 s later 10 of 10; pasted 0, other changes []
+smart: 10 attempts, invalid 0 [], not idle after the clean-up cancel 0
+SIGUSR1 seen: 0

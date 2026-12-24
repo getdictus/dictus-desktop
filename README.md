@@ -31,3 +31,7 @@ No frontend or UI gesture changes were made (cancellation during processing was 
 | #143 review #3 (Minor): Clear mute session before publishing Idle or waiting on `stop_recorder` | Fixed | `cancel_clears_mute_before_idle_and_blocks_waking_cue_during_recorder_shutdown` |
 | #143 review #4 (Minor): Record insertion outcome immediately; report follow-up auto-submit/clipboard errors separately | Fixed | `successful_insertion_followed_by_clipboard_copy_error_preserves_inserted_outcome`, `insertion_error_returns_err_and_skips_follow_up_actions`, `end_sound_queues_only_when_text_was_actually_inserted` |
 | #143 review #5 (Minor): Recover pending payload on paste dispatch failure and apply same commit/discard decision | Fixed | `rejected_paste_dispatch_still_commits_history_or_discards_on_cancel` |
+
+## #149
+
+Cancel sent at the moment of the press, fixed in `824b06a`: see [`149/`](./149/README.md).

@@ -1,0 +1,1122 @@
+[
+{
+"plan": "key-toggle",
+"n": 0,
+"delay": 0.0,
+"sent": 0.126708984375,
+"start": 26.6,
+"cancel": null,
+"done": null,
+"recording": 113.9,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 1,
+"delay": 5.0,
+"sent": 5.018310546875,
+"start": 14.6,
+"cancel": null,
+"done": null,
+"recording": 66.7,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 2,
+"delay": 10.0,
+"sent": 10.0205078125,
+"start": 11.3,
+"cancel": null,
+"done": null,
+"recording": 89.4,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 3,
+"delay": 20.0,
+"sent": 20.031005859375,
+"start": 33.5,
+"cancel": null,
+"done": null,
+"recording": 90.9,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 4,
+"delay": 40.0,
+"sent": 40.037353515625,
+"start": 2.9,
+"cancel": null,
+"done": null,
+"recording": 55.1,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 5,
+"delay": 80.0,
+"sent": 80.00146484375,
+"start": 23.1,
+"cancel": null,
+"done": null,
+"recording": 75.3,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 6,
+"delay": 150.0,
+"sent": 150.028564453125,
+"start": 24.9,
+"cancel": null,
+"done": null,
+"recording": 77.1,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 7,
+"delay": 0.0,
+"sent": 0.0439453125,
+"start": 36.6,
+"cancel": null,
+"done": null,
+"recording": 90.8,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 8,
+"delay": 5.0,
+"sent": 5.016357421875,
+"start": 5.7,
+"cancel": null,
+"done": null,
+"recording": 57.8,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 9,
+"delay": 10.0,
+"sent": 10.02099609375,
+"start": 16.0,
+"cancel": null,
+"done": null,
+"recording": 69.3,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 10,
+"delay": 20.0,
+"sent": 20.0390625,
+"start": 13.4,
+"cancel": null,
+"done": null,
+"recording": 68.8,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 11,
+"delay": 40.0,
+"sent": 40.020751953125,
+"start": 12.1,
+"cancel": null,
+"done": null,
+"recording": 65.3,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 12,
+"delay": 80.0,
+"sent": 80.053955078125,
+"start": 21.2,
+"cancel": null,
+"done": null,
+"recording": 73.4,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 13,
+"delay": 150.0,
+"sent": 150.0517578125,
+"start": 23.4,
+"cancel": null,
+"done": null,
+"recording": 86.4,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 14,
+"delay": 0.0,
+"sent": 0.045654296875,
+"start": 25.9,
+"cancel": null,
+"done": null,
+"recording": 78.0,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 15,
+"delay": 5.0,
+"sent": 5.0390625,
+"start": 9.3,
+"cancel": null,
+"done": null,
+"recording": 62.6,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 16,
+"delay": 10.0,
+"sent": 10.013427734375,
+"start": 4.1,
+"cancel": null,
+"done": null,
+"recording": 84.5,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 17,
+"delay": 20.0,
+"sent": 20.04443359375,
+"start": 22.1,
+"cancel": null,
+"done": null,
+"recording": 79.3,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 18,
+"delay": 40.0,
+"sent": 40.011474609375,
+"start": 10.3,
+"cancel": null,
+"done": null,
+"recording": 60.3,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 19,
+"delay": 80.0,
+"sent": 80.016357421875,
+"start": 24.8,
+"cancel": null,
+"done": null,
+"recording": 78.4,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 20,
+"delay": 150.0,
+"sent": 150.02099609375,
+"start": 21.6,
+"cancel": null,
+"done": null,
+"recording": 73.7,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 21,
+"delay": 0.0,
+"sent": 0.048583984375,
+"start": 34.9,
+"cancel": null,
+"done": null,
+"recording": 88.0,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 22,
+"delay": 5.0,
+"sent": 5.050537109375,
+"start": 7.5,
+"cancel": null,
+"done": null,
+"recording": 61.9,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 23,
+"delay": 10.0,
+"sent": 10.042236328125,
+"start": 12.0,
+"cancel": null,
+"done": null,
+"recording": 67.5,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 24,
+"delay": 20.0,
+"sent": 20.06103515625,
+"start": 13.1,
+"cancel": null,
+"done": null,
+"recording": 62.0,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 25,
+"delay": 40.0,
+"sent": 40.01220703125,
+"start": 19.8,
+"cancel": null,
+"done": null,
+"recording": 76.4,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 26,
+"delay": 80.0,
+"sent": 80.05126953125,
+"start": 11.4,
+"cancel": null,
+"done": null,
+"recording": 62.4,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 27,
+"delay": 150.0,
+"sent": 150.054443359375,
+"start": 32.6,
+"cancel": null,
+"done": null,
+"recording": 84.8,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 28,
+"delay": 0.0,
+"sent": 0.044921875,
+"start": 37.5,
+"cancel": null,
+"done": null,
+"recording": 87.6,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 29,
+"delay": 5.0,
+"sent": 5.021728515625,
+"start": 10.9,
+"cancel": null,
+"done": null,
+"recording": 62.0,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 30,
+"delay": 10.0,
+"sent": 10.024169921875,
+"start": 17.7,
+"cancel": null,
+"done": null,
+"recording": 67.7,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 31,
+"delay": 20.0,
+"sent": 20.0556640625,
+"start": 15.5,
+"cancel": null,
+"done": null,
+"recording": 75.5,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 32,
+"delay": 40.0,
+"sent": 40.01171875,
+"start": 3.7,
+"cancel": null,
+"done": null,
+"recording": 72.5,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 33,
+"delay": 80.0,
+"sent": 80.02880859375,
+"start": 46.9,
+"cancel": null,
+"done": null,
+"recording": 104.4,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 34,
+"delay": 150.0,
+"sent": 150.054931640625,
+"start": 16.1,
+"cancel": null,
+"done": null,
+"recording": 75.1,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 35,
+"delay": 0.0,
+"sent": 0.070556640625,
+"start": 28.2,
+"cancel": null,
+"done": null,
+"recording": 83.6,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 36,
+"delay": 5.0,
+"sent": 5.03125,
+"start": 6.6,
+"cancel": null,
+"done": null,
+"recording": 56.6,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 37,
+"delay": 10.0,
+"sent": 10.04150390625,
+"start": 17.7,
+"cancel": null,
+"done": null,
+"recording": 66.6,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 38,
+"delay": 20.0,
+"sent": 20.033203125,
+"start": 19.9,
+"cancel": null,
+"done": null,
+"recording": 72.1,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 39,
+"delay": 40.0,
+"sent": 40.013427734375,
+"start": 15.5,
+"cancel": null,
+"done": null,
+"recording": 68.8,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 40,
+"delay": 80.0,
+"sent": 80.02734375,
+"start": 12.9,
+"cancel": null,
+"done": null,
+"recording": 65.0,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 41,
+"delay": 150.0,
+"sent": 150.046630859375,
+"start": 23.1,
+"cancel": null,
+"done": null,
+"recording": 75.1,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 42,
+"delay": 0.0,
+"sent": 0.05615234375,
+"start": 36.9,
+"cancel": null,
+"done": null,
+"recording": 86.8,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 43,
+"delay": 5.0,
+"sent": 5.05712890625,
+"start": 5.9,
+"cancel": null,
+"done": null,
+"recording": 55.8,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 44,
+"delay": 10.0,
+"sent": 10.048828125,
+"start": 17.6,
+"cancel": null,
+"done": null,
+"recording": 67.5,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 45,
+"delay": 20.0,
+"sent": 20.04736328125,
+"start": 17.2,
+"cancel": null,
+"done": null,
+"recording": 66.1,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 46,
+"delay": 40.0,
+"sent": 40.00830078125,
+"start": 17.6,
+"cancel": null,
+"done": null,
+"recording": 66.4,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 47,
+"delay": 80.0,
+"sent": 80.0263671875,
+"start": 17.1,
+"cancel": null,
+"done": null,
+"recording": 66.0,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 48,
+"delay": 150.0,
+"sent": 150.015380859375,
+"start": 26.6,
+"cancel": null,
+"done": null,
+"recording": 78.8,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 49,
+"delay": 0.0,
+"sent": 0.044677734375,
+"start": 37.2,
+"cancel": null,
+"done": null,
+"recording": 88.3,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 50,
+"delay": 5.0,
+"sent": 5.044189453125,
+"start": 10.1,
+"cancel": null,
+"done": null,
+"recording": 59.1,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 51,
+"delay": 10.0,
+"sent": 10.01611328125,
+"start": 17.5,
+"cancel": null,
+"done": null,
+"recording": 68.6,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 52,
+"delay": 20.0,
+"sent": 20.021240234375,
+"start": 15.4,
+"cancel": null,
+"done": null,
+"recording": 69.6,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 53,
+"delay": 40.0,
+"sent": 40.047607421875,
+"start": 14.3,
+"cancel": null,
+"done": null,
+"recording": 63.3,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 54,
+"delay": 80.0,
+"sent": 80.003662109375,
+"start": 25.6,
+"cancel": null,
+"done": null,
+"recording": 81.0,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 55,
+"delay": 150.0,
+"sent": 150.038330078125,
+"start": 17.7,
+"cancel": null,
+"done": null,
+"recording": 69.9,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 56,
+"delay": 0.0,
+"sent": 0.058837890625,
+"start": 36.6,
+"cancel": null,
+"done": null,
+"recording": 87.7,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 57,
+"delay": 5.0,
+"sent": 5.027587890625,
+"start": 9.0,
+"cancel": null,
+"done": null,
+"recording": 59.0,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 58,
+"delay": 10.0,
+"sent": 10.02392578125,
+"start": 19.1,
+"cancel": null,
+"done": null,
+"recording": 70.2,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 59,
+"delay": 20.0,
+"sent": 20.00390625,
+"start": 17.4,
+"cancel": null,
+"done": null,
+"recording": 68.4,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 60,
+"delay": 40.0,
+"sent": 40.03564453125,
+"start": 17.5,
+"cancel": null,
+"done": null,
+"recording": 67.5,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 61,
+"delay": 80.0,
+"sent": 80.01904296875,
+"start": 16.3,
+"cancel": null,
+"done": null,
+"recording": 65.2,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 62,
+"delay": 150.0,
+"sent": 150.0078125,
+"start": 25.9,
+"cancel": null,
+"done": null,
+"recording": 75.9,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 63,
+"delay": 0.0,
+"sent": 0.06005859375,
+"start": 39.1,
+"cancel": null,
+"done": null,
+"recording": 90.3,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 64,
+"delay": 5.0,
+"sent": 5.010009765625,
+"start": 8.8,
+"cancel": null,
+"done": null,
+"recording": 64.3,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 65,
+"delay": 10.0,
+"sent": 10.0537109375,
+"start": 11.0,
+"cancel": null,
+"done": null,
+"recording": 62.1,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 66,
+"delay": 20.0,
+"sent": 20.037841796875,
+"start": 14.9,
+"cancel": null,
+"done": null,
+"recording": 74.6,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 67,
+"delay": 40.0,
+"sent": 40.013916015625,
+"start": 7.9,
+"cancel": null,
+"done": null,
+"recording": 60.1,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 68,
+"delay": 80.0,
+"sent": 80.021240234375,
+"start": 22.0,
+"cancel": null,
+"done": null,
+"recording": 77.5,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+},
+{
+"plan": "key-toggle",
+"n": 69,
+"delay": 150.0,
+"sent": 150.03125,
+"start": 20.6,
+"cancel": null,
+"done": null,
+"recording": 72.7,
+"mic_after_2s": 1,
+"changed": {
+"chars": 1
+},
+"pasted": false,
+"idle_after": true
+}
+]

@@ -1,0 +1,13 @@
+v031 key-toggle, load 7.05
+key-toggle    0 ms: valid 10, cancel received 0, microphone still on 2 s later 0 of 0; no cancel received 10 (microphone on in 10); pasted 0, other changes [{'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}]
+key-toggle    5 ms: valid 10, cancel received 0, microphone still on 2 s later 0 of 0; no cancel received 10 (microphone on in 10); pasted 0, other changes [{'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}]
+key-toggle   10 ms: valid 10, cancel received 0, microphone still on 2 s later 0 of 0; no cancel received 10 (microphone on in 10); pasted 0, other changes [{'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}]
+key-toggle   20 ms: valid 10, cancel received 0, microphone still on 2 s later 0 of 0; no cancel received 10 (microphone on in 10); pasted 0, other changes [{'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}]
+key-toggle   40 ms: valid 10, cancel received 0, microphone still on 2 s later 0 of 0; no cancel received 10 (microphone on in 10); pasted 0, other changes [{'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}]
+key-toggle   80 ms: valid 10, cancel received 0, microphone still on 2 s later 0 of 0; no cancel received 10 (microphone on in 10); pasted 0, other changes [{'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}]
+key-toggle  150 ms: valid 10, cancel received 0, microphone still on 2 s later 0 of 0; no cancel received 10 (microphone on in 10); pasted 0, other changes [{'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}, {'chars': 1}]
+key-toggle: 70 attempts, invalid 0 [], not idle after the clean-up cancel 0
+key-toggle  500 ms: valid 3, cancel received 0, microphone still on 2 s later 0 of 0; no cancel received 3 (microphone on in 3); pasted 0, other changes [{'chars': 1}, {'chars': 1}, {'chars': 1}]
+key-toggle 1000 ms: valid 3, cancel received 0, microphone still on 2 s later 0 of 0; no cancel received 3 (microphone on in 3); pasted 0, other changes [{'chars': 1}, {'chars': 1}, {'chars': 1}]
+key-toggle: 6 attempts, invalid 0 [], not idle after the clean-up cancel 0
+SIGUSR1 seen: 4

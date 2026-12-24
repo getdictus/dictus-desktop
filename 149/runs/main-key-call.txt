@@ -1,0 +1,6 @@
+main key-call, load 2.31
+key-call      0 ms: valid 10, cancel received 10, microphone still on 2 s later 10 of 10; pasted 0, other changes []
+key-call     10 ms: valid 10, cancel received 10, microphone still on 2 s later 8 of 10; pasted 0, other changes []
+key-call     40 ms: valid 10, cancel received 10, microphone still on 2 s later 0 of 10; pasted 0, other changes []
+key-call: 30 attempts, invalid 0 [], not idle after the clean-up cancel 0
+SIGUSR1 seen: 0
