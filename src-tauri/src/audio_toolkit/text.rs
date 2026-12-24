@@ -196,7 +196,7 @@ fn extract_punctuation(word: &str) -> (&str, &str) {
 }
 
 const FRENCH_HESITATIONS: &str = "e+u+h+|h+e+u+|h+u+m+|h+m+|m{2,}h+";
-const ENGLISH_HESITATIONS: &str = "u+h+|u+m+|u+h+m+|erm+|h+m+|m{2,}";
+const ENGLISH_HESITATIONS: &str = "u+h+|u+m+|u+h+m+|e+r+m+|h+m+|m{2,}";
 
 static FRENCH_PATTERN: Lazy<Regex> = Lazy::new(|| whole_words(FRENCH_HESITATIONS));
 static ENGLISH_PATTERN: Lazy<Regex> = Lazy::new(|| whole_words(ENGLISH_HESITATIONS));
@@ -292,10 +292,15 @@ fn is_inside_token(text: &str, start: usize, end: usize) -> bool {
     let joins = |c: char| matches!(c, '-' | '‑' | '\'' | '’' | '.' | '@' | '/');
     let mut before = text[..start].chars().rev();
     let mut after = text[end..].chars();
-    let joined_before =
-        before.next().is_some_and(joins) && before.next().is_some_and(char::is_alphanumeric);
+    let joined_before = match (before.next(), before.next()) {
+        // "bon.Euh" is two sentences with a missing space.
+        (Some('.'), Some(c)) => {
+            c.is_alphanumeric() && !text[start..].starts_with(char::is_uppercase)
+        }
+        (Some(mark), Some(c)) => joins(mark) && c.is_alphanumeric(),
+        _ => false,
+    };
     let joined_after = match (after.next(), after.next()) {
-        // "euh.Je" is two sentences with a missing space.
         (Some('.'), Some(c)) => c.is_alphanumeric() && !c.is_uppercase(),
         (Some(mark), Some(c)) => joins(mark) && c.is_alphanumeric(),
         _ => false,
@@ -303,9 +308,10 @@ fn is_inside_token(text: &str, start: usize, end: usize) -> bool {
     joined_before || joined_after
 }
 
-/// Whether the match is the unit in "5 mm".
-fn is_millimetres(text: &str, sound: &Match) -> bool {
-    sound.as_str() == "mm" && text[..sound.start()].trim_end().ends_with(char::is_numeric)
+/// Whether the match is a unit, as in "5 mm".
+fn is_unit(text: &str, sound: &Match) -> bool {
+    matches!(sound.as_str(), "mm" | "hm")
+        && text[..sound.start()].trim_end().ends_with(char::is_numeric)
 }
 
 /// Where the user's custom words stand in `text`.
@@ -314,7 +320,15 @@ fn custom_word_ranges(text: &str, custom_words: &[String]) -> Vec<Range<usize>> 
         .iter()
         .map(|word| word.trim())
         .filter(|word| !word.is_empty())
-        .filter_map(|word| Regex::new(&format!(r"(?i)\b{}\b", regex::escape(word))).ok())
+        .filter_map(|word| {
+            // "Hum!" ends on its own boundary.
+            let edge = |c: Option<char>| match c {
+                Some(c) if c.is_alphanumeric() => r"\b",
+                _ => "",
+            };
+            let (start, end) = (edge(word.chars().next()), edge(word.chars().next_back()));
+            Regex::new(&format!("(?i){start}{}{end}", regex::escape(word))).ok()
+        })
         .flat_map(|pattern| {
             pattern
                 .find_iter(text)
@@ -358,7 +372,7 @@ fn remove_hesitations(text: &str, pattern: &Regex, custom_words: &[String]) -> S
 
     for sound in pattern.find_iter(text) {
         if is_custom(sound.start())
-            || is_millimetres(text, &sound)
+            || is_unit(text, &sound)
             || is_inside_token(text, sound.start(), sound.end())
         {
             continue;
@@ -367,7 +381,14 @@ fn remove_hesitations(text: &str, pattern: &Regex, custom_words: &[String]) -> S
 
         let after = &text[sound.end()..];
         let unspaced = after.trim_start();
-        let marks = &unspaced[..unspaced.find(|c| !is_mark(c)).unwrap_or(unspaced.len())];
+        let mut marks = &unspaced[..unspaced.find(|c| !is_mark(c)).unwrap_or(unspaced.len())];
+        // The period of " .NET" or " .5" belongs to the next word.
+        if marks == "."
+            && unspaced.len() < after.len()
+            && unspaced[1..].starts_with(char::is_alphanumeric)
+        {
+            marks = "";
+        }
         let tail = if marks.is_empty() {
             after
         } else {
@@ -758,8 +779,8 @@ mod tests {
     #[test]
     fn hesitations_english_each_sound_and_elongation() {
         for sound in [
-            "uh", "uhhh", "uuuh", "Uh", "UH", "um", "ummm", "uuum", "erm", "ermm", "uhm", "uhmm",
-            "hm", "hmm", "hmmm", "Hmm", "mm", "mmm", "mmmm",
+            "uh", "uhhh", "uuuh", "Uh", "UH", "um", "ummm", "uuum", "erm", "ermm", "errrm",
+            "eeerm", "uhm", "uhmm", "hm", "hmm", "hmmm", "Hmm", "mm", "mmm", "mmmm",
         ] {
             for lang in ["en", "en-US", "auto"] {
                 assert_eq!(
@@ -828,9 +849,13 @@ mod tests {
     }
 
     #[test]
-    fn hesitations_keep_millimetres() {
+    fn hesitations_keep_units() {
         for lang in ["fr", "en", "auto"] {
-            assert_eq!(filter("5 mm, or 5mm", lang), "5 mm, or 5mm", "in {lang}");
+            assert_eq!(
+                filter("5 mm, or 5mm, or 3 hm", lang),
+                "5 mm, or 5mm, or 3 hm",
+                "in {lang}"
+            );
         }
         assert_eq!(filter("5, mm, or 6", "en"), "5, or 6");
     }
@@ -872,7 +897,12 @@ mod tests {
             ("tu viens, euh ?", "tu viens ?"),
             ("tu viens euh?", "tu viens?"),
             ("bon euh. Hum, je pense", "bon. Je pense"),
+            ("Bon.Euh je pense", "Bon. Je pense"),
+            // The mark belongs to the next word
+            ("Euh .NET fonctionne", ".NET fonctionne"),
+            ("la valeur est euh .5", "la valeur est .5"),
             // Nothing else
+            ("Euh.Euh", ""),
             ("Euh... hum.", ""),
             ("Euh.", ""),
             ("Hmm, euh", ""),
@@ -918,11 +948,12 @@ mod tests {
 
     #[test]
     fn hesitations_custom_words_stay() {
-        let custom_words = ["Hum".to_string(), "Um Bongo".to_string()];
+        let custom_words = ["Hum", "Um Bongo", "Mmh!"].map(String::from);
         for (text, expected) in [
             ("ouvre Hum, euh, maintenant", "ouvre Hum, maintenant"),
             ("um I like um bongo", "I like um bongo"),
             ("Euh, hum est ouvert", "hum est ouvert"),
+            ("Euh, Mmh! est ouvert", "Mmh! est ouvert"),
         ] {
             assert_eq!(
                 filter_transcription_output(text, "auto", &None, &custom_words),

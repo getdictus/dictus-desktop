@@ -507,6 +507,10 @@ impl TranscriptionManager {
         // Perform transcription with the appropriate engine.
         // We use catch_unwind to prevent engine panics from poisoning the mutex,
         // which would make the app hang indefinitely on subsequent operations.
+        // The loaded model can differ from the selected one right after a switch.
+        let engine_model_id = self
+            .get_current_model()
+            .unwrap_or_else(|| settings.selected_model.clone());
         let result = {
             let mut engine_guard = self.lock_engine();
 
@@ -578,7 +582,7 @@ impl TranscriptionManager {
             }
         };
 
-        let engine_model = self.model_manager.get_model_info(&settings.selected_model);
+        let engine_model = self.model_manager.get_model_info(&engine_model_id);
         let engine_run = transcript_cleanup::EngineRun {
             language: &validated_language,
             translated: output_is_translated(
