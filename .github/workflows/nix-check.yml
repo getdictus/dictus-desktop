@@ -2,35 +2,54 @@
 #
 # 1. Quick checks (bun.nix sync, flake eval) run on ANY source change
 #    so compilation-breaking edits are caught by flake eval.
-# 2. Full nix build (~25 min) only runs when nix packaging files change.
+# 2. Full nix build (~30 min) runs when nix packaging files change, on PRs and
+#    on main (list: .github/scripts/nix-full-build-needed.sh), once a week, and
+#    on manual dispatch.
+#
+# A nix-only compile error coming from application code alone is therefore seen
+# by the weekly build, not by the push. Before a release, dispatch this workflow
+# by hand if the last full build on main is older than the last change.
 #
 # Setting up a Cachix binary cache would further reduce full-build times.
 
 name: "nix build check"
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "23 4 * * 1" # Mondays, 04:23 UTC
   push:
     branches: [main]
     paths:
       - "flake.nix"
       - "flake.lock"
       - ".nix/**"
+      - "nix/**"
+      - ".cargo/**"
       - "bun.lock"
+      - "package.json"
       - "src-tauri/**"
       - "src/**"
       - ".github/workflows/**"
+      - ".github/scripts/**"
   pull_request:
     paths:
       - "flake.nix"
       - "flake.lock"
       - ".nix/**"
+      - "nix/**"
+      - ".cargo/**"
       - "bun.lock"
+      - "package.json"
       - "src-tauri/**"
       - "src/**"
       - ".github/workflows/**"
+      - ".github/scripts/**"
 
+# Only runs of the same PR cancel each other. Every other run gets a group of
+# its own (run_id): a push of application code must not cancel or replace the
+# full build of an earlier nix push, or the weekly one, as nothing would redo it.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -39,6 +58,8 @@ jobs:
     continue-on-error: false
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2 # a PR is compared to the first parent of its merge commit
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -104,24 +125,19 @@ jobs:
 
       # Detect whether nix packaging files changed — if only source code
       # changed, the quick checks above are sufficient.
-      # Skipped on workflow_dispatch (no base ref) — full build runs instead.
+      # A push is compared to the commit main was on before it, so every commit
+      # of the push counts. Skipped on schedule and workflow_dispatch, which
+      # always run the full build.
       - name: Check if nix files changed
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
         id: nix-files
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if gh api repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files \
-            --paginate --jq '.[].filename' | \
-            grep -qE '^(flake\.(nix|lock)|\.nix/|bun\.lock|src-tauri/(Cargo\.(toml|lock)|tauri\.conf\.json|build\.rs))'; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          fi
+          BASE: ${{ github.event_name == 'pull_request' && format('{0}^1', github.sha) || github.event.before }}
+        run: .github/scripts/nix-full-build-needed.sh "$BASE" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
 
       # Full build — catches runtime build errors (broken dependencies,
       # sandbox issues, compilation failures) that flake eval alone misses.
-      # On PRs: only runs when nix packaging files change (~25 min with cold cache).
-      # On push to main and workflow_dispatch: always runs so every commit on
-      # main has a verified nix build before release.
+      # Runs unless the step above answered "false".
       - name: Build handy
-        if: steps.bun-check.outputs.outdated != 'true' && steps.eval.outputs.failed != 'true' && (steps.nix-files.outputs.changed == 'true' || github.event_name == 'workflow_dispatch' || github.event_name == 'push')
+        if: steps.bun-check.outputs.outdated != 'true' && steps.eval.outputs.failed != 'true' && steps.nix-files.outputs.needed != 'false'
         run: nix build .#handy -L --show-trace
