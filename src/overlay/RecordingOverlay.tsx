@@ -161,6 +161,7 @@ const RecordingOverlay: React.FC = () => {
   const stateRef = useRef<OverlayState>("recording");
   const reducedMotionRef = useRef<boolean>(false);
   const outroStartTimeRef = useRef<number | null>(null);
+  const outroTimeoutRef = useRef<number | undefined>(undefined);
   const outroStartPeakPosRef = useRef<number>(0);
   const outroStartVelocityRef = useRef<number>(0);
   const direction = getLanguageDirection(i18n.language);
@@ -191,6 +192,12 @@ const RecordingOverlay: React.FC = () => {
     const setupEventListeners = async () => {
       const [us, uh, ul] = await Promise.all([
         listen("show-overlay", async (event) => {
+          // A new dictation can start during the outro of the last one: drop
+          // that outro, or its timeout hides the new overlay. Done before the
+          // await, so that a hide arriving meanwhile is not taken for a
+          // duplicate.
+          window.clearTimeout(outroTimeoutRef.current);
+          outroStartTimeRef.current = null;
           await syncLanguageFromSettings();
           const overlayState = event.payload as OverlayState;
           setState(overlayState);
@@ -248,7 +255,7 @@ const RecordingOverlay: React.FC = () => {
             outroStartPeakPosRef.current = currentPeakPos;
             outroStartVelocityRef.current = outroStartVelocity;
             outroStartTimeRef.current = performance.now();
-            window.setTimeout(() => {
+            outroTimeoutRef.current = window.setTimeout(() => {
               outroStartTimeRef.current = null;
               setIsVisible(false);
             }, OUTRO_TOTAL_MS);
@@ -278,6 +285,7 @@ const RecordingOverlay: React.FC = () => {
 
     return () => {
       cancelled = true;
+      window.clearTimeout(outroTimeoutRef.current);
       unlistenShow?.();
       unlistenHide?.();
       unlistenLevel?.();
