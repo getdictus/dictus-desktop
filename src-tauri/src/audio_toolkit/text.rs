@@ -617,7 +617,7 @@ mod tests {
 
     #[test]
     fn test_filter_filler_words_case_insensitive() {
-        let text = "UHM this is UH a test";
+        let text = "UHM this is Uh a test";
         let result = filter_transcription_output(text, "en", &None, &[]);
         assert_eq!(result, "This is a test");
     }
@@ -779,7 +779,7 @@ mod tests {
     #[test]
     fn hesitations_english_each_sound_and_elongation() {
         for sound in [
-            "uh", "uhhh", "uuuh", "Uh", "UH", "um", "ummm", "uuum", "erm", "ermm", "errrm",
+            "uh", "uhhh", "uuuh", "Uh", "UHH", "um", "ummm", "uuum", "erm", "ermm", "errrm",
             "eeerm", "uhm", "uhmm", "hm", "hmm", "hmmm", "Hmm", "mm", "mmm", "mmmm",
         ] {
             for lang in ["en", "en-US", "auto"] {
@@ -845,6 +845,17 @@ mod tests {
             "visit www.uh.edu today",
         ] {
             assert_eq!(filter(text, "auto"), text);
+        }
+    }
+
+    #[test]
+    fn hesitations_keep_names_in_capitals() {
+        for name in ["HM", "MM", "UH", "UM"] {
+            for lang in ["fr", "en", "auto"] {
+                for text in [format!("{name} Treasury"), format!("the {name}, ok")] {
+                    assert_eq!(filter(&text, lang), text, "in {lang}");
+                }
+            }
         }
     }
 

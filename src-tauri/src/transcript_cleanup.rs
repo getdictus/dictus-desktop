@@ -83,11 +83,53 @@ mod tests {
 
     #[test]
     fn auto_language_removes_french_and_english_hesitations() {
-        for app_language in ["en", "fr", "de"] {
+        for app_language in ["en", "en-US", "fr", "fr-CA"] {
             assert_eq!(
                 dictate("Je pense euh que um oui.", "auto", &settings(app_language)),
                 "Je pense que oui.",
                 "app in {app_language}"
+            );
+        }
+    }
+
+    #[test]
+    fn auto_language_with_the_app_in_another_language_uses_its_list() {
+        for (app_language, raw, expected) in [
+            ("pt", "Eu tenho um gato.", "Eu tenho um gato."),
+            ("pt-BR", "Eu tenho um gato.", "Eu tenho um gato."),
+            ("de", "Wir treffen uns um neun.", "Wir treffen uns um neun."),
+            (
+                "de",
+                "Wir treffen uns ähm um neun.",
+                "Wir treffen uns um neun.",
+            ),
+            ("es", "Creo ehm que sí.", "Creo que sí."),
+            ("ru", "Я хм думаю.", "Я думаю."),
+        ] {
+            assert_eq!(
+                dictate(raw, "auto", &settings(app_language)),
+                expected,
+                "app in {app_language}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_selected_language_decides_alone() {
+        for app_language in ["en", "fr", "pt", "de"] {
+            let settings = settings(app_language);
+            assert_eq!(dictate("Je euh pense.", "fr", &settings), "Je pense.");
+            assert_eq!(dictate("I um think.", "en", &settings), "I think.");
+            assert_eq!(dictate("Tenho um gato.", "pt", &settings), "Tenho um gato.");
+        }
+    }
+
+    #[test]
+    fn hm_treasury_stays() {
+        for language in ["en", "auto"] {
+            assert_eq!(
+                dictate("Um, HM Treasury said so.", language, &settings("en")),
+                "HM Treasury said so."
             );
         }
     }
