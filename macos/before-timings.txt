@@ -1,0 +1,2 @@
+normal: frames=176 full pill=41 circle=41 | trigger -291 | pill starts +0, gone +228 ms | circle starts never, gone never | last frame +290 pill=0.00 circle=1.00
+cancel: frames=61 full pill=41 circle=41 | trigger -217 | pill starts +0, gone +237 ms | circle starts never, gone never | last frame +307 pill=0.00 circle=1.00
