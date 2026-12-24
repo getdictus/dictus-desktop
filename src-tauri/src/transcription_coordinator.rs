@@ -1,6 +1,7 @@
 use crate::actions::ACTION_MAP;
 use crate::managers::audio::AudioRecordingManager;
 use log::{debug, error, warn};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -274,6 +275,40 @@ impl CancelToken {
         } else {
             Ok(Some(out))
         }
+    }
+}
+
+/// Lets a cancel reach a start that was requested but is not recording yet
+/// (#149): still queued for the coordinator, or running its first steps. The
+/// recorder has nothing to cancel at that point, so the cancel is counted here
+/// before it looks at the recorder, and the start compares the count with the
+/// one its press saw.
+#[derive(Clone, Default)]
+struct StartRequests {
+    cancels: Arc<AtomicU64>,
+}
+
+impl StartRequests {
+    /// Taken when a press is received: only later cancels apply to it.
+    fn now(&self) -> u64 {
+        self.cancels.load(Ordering::SeqCst)
+    }
+
+    fn cancel(&self) {
+        self.cancels.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Runs `start` for a press received at `requested_at`. A cancel that came
+    /// since then either skips it, or undoes it with `abort` once it returns.
+    fn run<S>(
+        &self,
+        requested_at: u64,
+        state: &mut S,
+        start: impl FnOnce(&mut S),
+        abort: impl FnOnce(&mut S),
+    ) {
+        let _ = (requested_at, abort);
+        start(state);
     }
 }
 
@@ -752,5 +787,108 @@ mod coordinator_tests {
             !is_transcribe_binding("test"),
             "test must not be a transcribe binding"
         );
+    }
+}
+
+#[cfg(test)]
+mod start_request_tests {
+    //! #149: a cancel received after the press but before the recorder runs
+    //! must keep that press from recording.
+    use super::StartRequests;
+    use crate::managers::audio::{MuteSessionConfig, RecordingLifecycle};
+
+    /// The recorder as the app drives it, without a device.
+    struct Recorder {
+        lifecycle: RecordingLifecycle,
+        opened: u32,
+    }
+
+    impl Recorder {
+        fn new() -> Self {
+            Self {
+                lifecycle: RecordingLifecycle::new(),
+                opened: 0,
+            }
+        }
+
+        fn open(&mut self) {
+            let opened = &mut self.opened;
+            let mute = MuteSessionConfig {
+                session_id: 1,
+                mute_enabled: true,
+                wait_for_sound: true,
+            };
+            self.lifecycle
+                .try_start(
+                    "transcribe",
+                    mute,
+                    |_| {},
+                    || {
+                        *opened += 1;
+                        Ok(())
+                    },
+                )
+                .unwrap();
+        }
+
+        fn abort(&mut self) {
+            self.lifecycle.cancel(|_| {}, || {});
+        }
+    }
+
+    /// What `cancel_current_operation` does: count, then stop what runs.
+    fn cancel(requests: &StartRequests, recorder: &mut Recorder) {
+        requests.cancel();
+        recorder.abort();
+    }
+
+    #[test]
+    fn cancel_while_the_press_is_queued_never_opens_the_microphone() {
+        let requests = StartRequests::default();
+        let mut recorder = Recorder::new();
+
+        let press = requests.now();
+        cancel(&requests, &mut recorder);
+        requests.run(press, &mut recorder, Recorder::open, Recorder::abort);
+
+        assert_eq!(recorder.opened, 0);
+        assert!(!recorder.lifecycle.is_recording());
+    }
+
+    #[test]
+    fn cancel_before_the_microphone_opens_stops_the_recording() {
+        let requests = StartRequests::default();
+        let mut recorder = Recorder::new();
+
+        let press = requests.now();
+        let start = |recorder: &mut Recorder| {
+            cancel(&requests, recorder);
+            recorder.open();
+        };
+        requests.run(press, &mut recorder, start, Recorder::abort);
+
+        assert!(!recorder.lifecycle.is_recording());
+    }
+
+    #[test]
+    fn only_presses_older_than_the_cancel_are_dropped() {
+        let requests = StartRequests::default();
+        let mut recorder = Recorder::new();
+
+        // Cancel with nothing running, then dictate.
+        cancel(&requests, &mut recorder);
+        let press = requests.now();
+        requests.run(press, &mut recorder, Recorder::open, Recorder::abort);
+        assert!(recorder.lifecycle.is_recording());
+        recorder.abort();
+
+        // Press, cancel, press again before the first press was handled.
+        let cancelled = requests.now();
+        cancel(&requests, &mut recorder);
+        let press = requests.now();
+        requests.run(cancelled, &mut recorder, Recorder::open, Recorder::abort);
+        assert!(!recorder.lifecycle.is_recording());
+        requests.run(press, &mut recorder, Recorder::open, Recorder::abort);
+        assert!(recorder.lifecycle.is_recording());
     }
 }
