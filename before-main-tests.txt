@@ -1,0 +1,215 @@
+running 36 tests
+test audio_toolkit::text::tests::hesitations_custom_filler_list_replaces_the_default_rule ... ok
+test audio_toolkit::text::tests::hesitations_custom_words_stay ... FAILED
+test audio_toolkit::text::tests::hesitations_follow_the_known_language ... ok
+test audio_toolkit::text::tests::hesitations_french_each_sound_and_elongation ... FAILED
+test audio_toolkit::text::tests::hesitations_keep_ah ... FAILED
+test audio_toolkit::text::tests::hesitations_keep_eh ... FAILED
+test audio_toolkit::text::tests::hesitations_keep_ehh ... FAILED
+test audio_toolkit::text::tests::hesitations_keep_ha ... FAILED
+test audio_toolkit::text::tests::hesitations_english_each_sound_and_elongation ... FAILED
+test audio_toolkit::text::tests::hesitations_keep_mh ... FAILED
+test audio_toolkit::text::tests::hesitations_keep_names_in_capitals ... FAILED
+test audio_toolkit::text::tests::hesitations_keep_units ... FAILED
+test audio_toolkit::text::tests::hesitations_keep_ben ... ok
+test audio_toolkit::text::tests::hesitations_keep_bah ... ok
+test audio_toolkit::text::tests::hesitations_leave_the_other_words_and_clean_punctuation ... FAILED
+test audio_toolkit::text::tests::hesitations_keep_en_fait ... ok
+test audio_toolkit::text::tests::hesitations_keep_bon ... ok
+test audio_toolkit::text::tests::hesitations_punctuation_and_capitals ... FAILED
+test audio_toolkit::text::tests::hesitations_keep_like ... ok
+test audio_toolkit::text::tests::hesitations_keep_tu_vois ... ok
+test transcript_cleanup::tests::a_translated_transcript_is_filtered_as_english ... FAILED
+test audio_toolkit::text::tests::hesitations_keep_hein ... ok
+test transcript_cleanup::tests::english_dictation_with_the_app_in_french_loses_its_um ... FAILED
+test transcript_cleanup::tests::a_custom_word_that_looks_like_a_hesitation_stays ... ok
+test transcript_cleanup::tests::auto_language_removes_french_and_english_hesitations ... FAILED
+test audio_toolkit::text::tests::hesitations_only_whole_words ... FAILED
+test transcript_cleanup::tests::a_selected_language_decides_alone ... FAILED
+test transcript_cleanup::tests::french_dictation_with_the_app_in_french_loses_its_euh ... ok
+test transcript_cleanup::tests::french_dictation_with_the_app_in_english_loses_its_euh ... FAILED
+test audio_toolkit::text::tests::hesitations_keep_you_know ... ok
+test transcript_cleanup::tests::auto_language_with_the_app_in_another_language_uses_its_list ... ok
+test transcript_cleanup::tests::the_custom_filler_list_still_decides ... ok
+test audio_toolkit::text::tests::hesitations_keep_voila ... ok
+test transcript_cleanup::tests::portuguese_dictation_with_the_app_in_english_keeps_um ... FAILED
+test transcript_cleanup::tests::hm_treasury_stays ... FAILED
+test transcript_cleanup::tests::only_hesitations_give_an_empty_transcript ... FAILED
+
+failures:
+
+---- audio_toolkit::text::tests::hesitations_custom_words_stay stdout ----
+
+thread 'audio_toolkit::text::tests::hesitations_custom_words_stay' (81388725) panicked at src/audio_toolkit/text.rs:727:13:
+assertion `left == right` failed
+  left: "ouvre Hum, euh, maintenant"
+ right: "ouvre Hum, maintenant"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- audio_toolkit::text::tests::hesitations_french_each_sound_and_elongation stdout ----
+
+thread 'audio_toolkit::text::tests::hesitations_french_each_sound_and_elongation' (81388728) panicked at src/audio_toolkit/text.rs:528:17:
+assertion `left == right` failed: euh in auto
+  left: "je euh pense"
+ right: "je pense"
+
+---- audio_toolkit::text::tests::hesitations_keep_ah stdout ----
+
+thread 'audio_toolkit::text::tests::hesitations_keep_ah' (81388729) panicked at src/audio_toolkit/text.rs:578:5:
+assertion `left == right` failed: in en
+  left: "c'est ok"
+ right: "ah c'est ok"
+
+---- audio_toolkit::text::tests::hesitations_keep_eh stdout ----
+
+thread 'audio_toolkit::text::tests::hesitations_keep_eh' (81388733) panicked at src/audio_toolkit/text.rs:578:5:
+assertion `left == right` failed: in en
+  left: "c'est ok"
+ right: "eh c'est ok"
+
+---- audio_toolkit::text::tests::hesitations_keep_ehh stdout ----
+
+thread 'audio_toolkit::text::tests::hesitations_keep_ehh' (81388734) panicked at src/audio_toolkit/text.rs:578:5:
+assertion `left == right` failed: in en
+  left: "c'est ok"
+ right: "ehh c'est ok"
+
+---- audio_toolkit::text::tests::hesitations_keep_ha stdout ----
+
+thread 'audio_toolkit::text::tests::hesitations_keep_ha' (81388736) panicked at src/audio_toolkit/text.rs:578:5:
+assertion `left == right` failed: in en
+  left: "c'est ok"
+ right: "ha c'est ok"
+
+---- audio_toolkit::text::tests::hesitations_english_each_sound_and_elongation stdout ----
+
+thread 'audio_toolkit::text::tests::hesitations_english_each_sound_and_elongation' (81388726) panicked at src/audio_toolkit/text.rs:544:17:
+assertion `left == right` failed: uuuh in en
+  left: "I uuuh think"
+ right: "I think"
+
+---- audio_toolkit::text::tests::hesitations_keep_mh stdout ----
+
+thread 'audio_toolkit::text::tests::hesitations_keep_mh' (81388739) panicked at src/audio_toolkit/text.rs:578:5:
+assertion `left == right` failed: in en
+  left: "c'est ok"
+ right: "mh c'est ok"
+
+---- audio_toolkit::text::tests::hesitations_keep_names_in_capitals stdout ----
+
+thread 'audio_toolkit::text::tests::hesitations_keep_names_in_capitals' (81388740) panicked at src/audio_toolkit/text.rs:614:21:
+assertion `left == right` failed: in fr
+  left: "Treasury"
+ right: "HM Treasury"
+
+---- audio_toolkit::text::tests::hesitations_keep_units stdout ----
+
+thread 'audio_toolkit::text::tests::hesitations_keep_units' (81388742) panicked at src/audio_toolkit/text.rs:623:13:
+assertion `left == right` failed: in fr
+  left: "5 mm, or 5mm, or 3"
+ right: "5 mm, or 5mm, or 3 hm"
+
+---- audio_toolkit::text::tests::hesitations_leave_the_other_words_and_clean_punctuation stdout ----
+
+thread 'audio_toolkit::text::tests::hesitations_leave_the_other_words_and_clean_punctuation' (81388745) panicked at src/audio_toolkit/text.rs:711:13:
+assertion `left == right` failed: "euh oui. Bon, je" -> "euh oui. Bon, je"
+  left: ["euh", "oui", "bon", "je"]
+ right: ["oui", "bon", "je"]
+
+---- audio_toolkit::text::tests::hesitations_punctuation_and_capitals stdout ----
+
+thread 'audio_toolkit::text::tests::hesitations_punctuation_and_capitals' (81388747) panicked at src/audio_toolkit/text.rs:681:17:
+assertion `left == right` failed: "Euh, je pense" in fr
+  left: "je pense"
+ right: "Je pense"
+
+---- transcript_cleanup::tests::a_translated_transcript_is_filtered_as_english stdout ----
+
+thread 'transcript_cleanup::tests::a_translated_transcript_is_filtered_as_english' (81388750) panicked at src/transcript_cleanup.rs:151:9:
+assertion `left == right` failed
+  left: "I have um a cat."
+ right: "I have a cat."
+
+---- transcript_cleanup::tests::english_dictation_with_the_app_in_french_loses_its_um stdout ----
+
+thread 'transcript_cleanup::tests::english_dictation_with_the_app_in_french_loses_its_um' (81388756) panicked at src/transcript_cleanup.rs:77:9:
+assertion `left == right` failed
+  left: "I think um it works."
+ right: "I think it works."
+
+---- transcript_cleanup::tests::auto_language_removes_french_and_english_hesitations stdout ----
+
+thread 'transcript_cleanup::tests::auto_language_removes_french_and_english_hesitations' (81388754) panicked at src/transcript_cleanup.rs:86:13:
+assertion `left == right` failed: app in en
+  left: "Je pense euh que oui."
+ right: "Je pense que oui."
+
+---- audio_toolkit::text::tests::hesitations_only_whole_words stdout ----
+
+thread 'audio_toolkit::text::tests::hesitations_only_whole_words' (81388746) panicked at src/audio_toolkit/text.rs:605:13:
+assertion `left == right` failed
+  left: "-huh, that is it"
+ right: "uh-huh, that is it"
+
+---- transcript_cleanup::tests::a_selected_language_decides_alone stdout ----
+
+thread 'transcript_cleanup::tests::a_selected_language_decides_alone' (81388749) panicked at src/transcript_cleanup.rs:120:13:
+assertion `left == right` failed
+  left: "Je euh pense."
+ right: "Je pense."
+
+---- transcript_cleanup::tests::french_dictation_with_the_app_in_english_loses_its_euh stdout ----
+
+thread 'transcript_cleanup::tests::french_dictation_with_the_app_in_english_loses_its_euh' (81388757) panicked at src/transcript_cleanup.rs:61:9:
+assertion `left == right` failed
+  left: "Je pense euh que oui."
+ right: "Je pense que oui."
+
+---- transcript_cleanup::tests::portuguese_dictation_with_the_app_in_english_keeps_um stdout ----
+
+thread 'transcript_cleanup::tests::portuguese_dictation_with_the_app_in_english_keeps_um' (81388761) panicked at src/transcript_cleanup.rs:138:9:
+assertion `left == right` failed
+  left: "Eu tenho gato."
+ right: "Eu tenho um gato."
+
+---- transcript_cleanup::tests::hm_treasury_stays stdout ----
+
+thread 'transcript_cleanup::tests::hm_treasury_stays' (81388759) panicked at src/transcript_cleanup.rs:129:13:
+assertion `left == right` failed
+  left: "Treasury said so."
+ right: "HM Treasury said so."
+
+---- transcript_cleanup::tests::only_hesitations_give_an_empty_transcript stdout ----
+
+thread 'transcript_cleanup::tests::only_hesitations_give_an_empty_transcript' (81388760) panicked at src/transcript_cleanup.rs:186:13:
+assertion `left == right` failed
+  left: "Euh... hum."
+ right: ""
+
+
+failures:
+    audio_toolkit::text::tests::hesitations_custom_words_stay
+    audio_toolkit::text::tests::hesitations_english_each_sound_and_elongation
+    audio_toolkit::text::tests::hesitations_french_each_sound_and_elongation
+    audio_toolkit::text::tests::hesitations_keep_ah
+    audio_toolkit::text::tests::hesitations_keep_eh
+    audio_toolkit::text::tests::hesitations_keep_ehh
+    audio_toolkit::text::tests::hesitations_keep_ha
+    audio_toolkit::text::tests::hesitations_keep_mh
+    audio_toolkit::text::tests::hesitations_keep_names_in_capitals
+    audio_toolkit::text::tests::hesitations_keep_units
+    audio_toolkit::text::tests::hesitations_leave_the_other_words_and_clean_punctuation
+    audio_toolkit::text::tests::hesitations_only_whole_words
+    audio_toolkit::text::tests::hesitations_punctuation_and_capitals
+    transcript_cleanup::tests::a_selected_language_decides_alone
+    transcript_cleanup::tests::a_translated_transcript_is_filtered_as_english
+    transcript_cleanup::tests::auto_language_removes_french_and_english_hesitations
+    transcript_cleanup::tests::english_dictation_with_the_app_in_french_loses_its_um
+    transcript_cleanup::tests::french_dictation_with_the_app_in_english_loses_its_euh
+    transcript_cleanup::tests::hm_treasury_stays
+    transcript_cleanup::tests::only_hesitations_give_an_empty_transcript
+    transcript_cleanup::tests::portuguese_dictation_with_the_app_in_english_keeps_um
+
+test result: FAILED. 15 passed; 21 failed; 0 ignored; 0 measured; 247 filtered out; finished in 0.18s
+
+error: test failed, to rerun pass `--lib`

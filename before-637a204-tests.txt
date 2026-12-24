@@ -1,0 +1,102 @@
+running 67 tests
+test audio_toolkit::text::tests::hesitations_keep_ah ... ok
+test audio_toolkit::text::tests::hesitations_custom_filler_list_replaces_the_default_rule ... ok
+test audio_toolkit::text::tests::hesitations_keep_ben ... ok
+test audio_toolkit::text::tests::hesitations_keep_bon ... ok
+test audio_toolkit::text::tests::hesitations_keep_bah ... ok
+test audio_toolkit::text::tests::hesitations_keep_eh ... ok
+test audio_toolkit::text::tests::hesitations_french_each_sound_and_elongation ... ok
+test audio_toolkit::text::tests::hesitations_keep_en_fait ... ok
+test audio_toolkit::text::tests::hesitations_keep_ehh ... ok
+test audio_toolkit::text::tests::hesitations_keep_ha ... ok
+test audio_toolkit::text::tests::hesitations_english_each_sound_and_elongation ... ok
+test audio_toolkit::text::tests::hesitations_keep_like ... ok
+test audio_toolkit::text::tests::hesitations_keep_mh ... ok
+test audio_toolkit::text::tests::hesitations_keep_hein ... ok
+test audio_toolkit::text::tests::hesitations_keep_tu_vois ... ok
+test audio_toolkit::text::tests::hesitations_keep_names_in_capitals ... FAILED
+test audio_toolkit::text::tests::hesitations_keep_units ... ok
+test audio_toolkit::text::tests::hesitations_keep_voila ... ok
+test audio_toolkit::text::tests::test_apply_custom_words_exact_match ... ok
+test audio_toolkit::text::tests::hesitations_keep_you_know ... ok
+test audio_toolkit::text::tests::test_apply_custom_words_ngram_three_words ... ok
+test audio_toolkit::text::tests::hesitations_only_whole_words ... ok
+test audio_toolkit::text::tests::test_apply_custom_words_fuzzy_match ... ok
+test audio_toolkit::text::tests::test_apply_custom_words_ngram_preserves_case ... ok
+test audio_toolkit::text::tests::test_apply_custom_words_ngram_with_spaces_in_custom ... ok
+test audio_toolkit::text::tests::hesitations_follow_the_known_language ... ok
+test audio_toolkit::text::tests::test_apply_custom_words_ngram_two_words ... ok
+test audio_toolkit::text::tests::test_empty_custom_words ... ok
+test audio_toolkit::text::tests::test_extract_punctuation ... ok
+test audio_toolkit::text::tests::test_apply_custom_words_trailing_number_not_doubled ... ok
+test audio_toolkit::text::tests::test_filter_custom_filler_words_empty_disables ... ok
+test audio_toolkit::text::tests::hesitations_punctuation_and_capitals ... ok
+test audio_toolkit::text::tests::test_apply_custom_words_prefers_longer_ngram ... ok
+test audio_toolkit::text::tests::test_filter_cleans_whitespace ... ok
+test audio_toolkit::text::tests::test_filter_combined ... ok
+test audio_toolkit::text::tests::test_filter_english_removes_um ... ok
+test audio_toolkit::text::tests::test_filter_filler_words_case_insensitive ... ok
+test audio_toolkit::text::tests::test_filter_custom_filler_words_override ... ok
+test audio_toolkit::text::tests::test_filter_filler_words ... ok
+test audio_toolkit::text::tests::test_filter_filler_words_with_punctuation ... ok
+test audio_toolkit::text::tests::hesitations_custom_words_stay ... ok
+test audio_toolkit::text::tests::test_filter_preserves_valid_text ... ok
+test audio_toolkit::text::tests::test_filter_stutter_collapse ... ok
+test audio_toolkit::text::tests::test_filter_stutter_longer_words ... ok
+test audio_toolkit::text::tests::test_filter_stutter_mixed_case ... ok
+test audio_toolkit::text::tests::test_filter_stutter_preserves_two_repetitions ... ok
+test audio_toolkit::text::tests::test_filter_stutter_short_words ... ok
+test audio_toolkit::text::tests::test_filter_trims ... ok
+test audio_toolkit::text::tests::test_preserve_case_pattern ... ok
+test audio_toolkit::text::tests::test_filter_language_code_with_region ... ok
+test audio_toolkit::text::tests::test_filter_portuguese_preserves_um ... ok
+test audio_toolkit::text::tests::test_filter_spanish_preserves_ha ... ok
+test audio_toolkit::text::tests::test_filter_fallback_does_not_remove_um ... ok
+test transcript_cleanup::tests::a_translated_transcript_is_filtered_as_english ... ok
+test transcript_cleanup::tests::english_dictation_with_the_app_in_french_loses_its_um ... ok
+test transcript_cleanup::tests::auto_language_with_the_app_in_another_language_uses_its_list ... FAILED
+test audio_toolkit::text::tests::test_filter_unknown_language_uses_fallback ... ok
+test transcript_cleanup::tests::auto_language_removes_french_and_english_hesitations ... ok
+test transcript_cleanup::tests::french_dictation_with_the_app_in_english_loses_its_euh ... ok
+test transcript_cleanup::tests::french_dictation_with_the_app_in_french_loses_its_euh ... ok
+test transcript_cleanup::tests::only_hesitations_give_an_empty_transcript ... ok
+test transcript_cleanup::tests::a_custom_word_that_looks_like_a_hesitation_stays ... ok
+test transcript_cleanup::tests::hm_treasury_stays ... FAILED
+test transcript_cleanup::tests::the_custom_filler_list_still_decides ... ok
+test transcript_cleanup::tests::portuguese_dictation_with_the_app_in_english_keeps_um ... ok
+test transcript_cleanup::tests::a_selected_language_decides_alone ... ok
+test audio_toolkit::text::tests::hesitations_leave_the_other_words_and_clean_punctuation ... ok
+
+failures:
+
+---- audio_toolkit::text::tests::hesitations_keep_names_in_capitals stdout ----
+
+thread 'audio_toolkit::text::tests::hesitations_keep_names_in_capitals' (81367666) panicked at src/audio_toolkit/text.rs:856:21:
+assertion `left == right` failed: in fr
+  left: "Treasury"
+ right: "HM Treasury"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- transcript_cleanup::tests::auto_language_with_the_app_in_another_language_uses_its_list stdout ----
+
+thread 'transcript_cleanup::tests::auto_language_with_the_app_in_another_language_uses_its_list' (81367709) panicked at src/transcript_cleanup.rs:109:13:
+assertion `left == right` failed: app in pt
+  left: "Eu tenho gato."
+ right: "Eu tenho um gato."
+
+---- transcript_cleanup::tests::hm_treasury_stays stdout ----
+
+thread 'transcript_cleanup::tests::hm_treasury_stays' (81367715) panicked at src/transcript_cleanup.rs:130:13:
+assertion `left == right` failed
+  left: "Treasury said so."
+ right: "HM Treasury said so."
+
+
+failures:
+    audio_toolkit::text::tests::hesitations_keep_names_in_capitals
+    transcript_cleanup::tests::auto_language_with_the_app_in_another_language_uses_its_list
+    transcript_cleanup::tests::hm_treasury_stays
+
+test result: FAILED. 64 passed; 3 failed; 0 ignored; 0 measured; 216 filtered out; finished in 0.16s
+
+error: test failed, to rerun pass `--lib`

@@ -1,6 +1,7 @@
 # Proof for PR 147 (issue #146)
 
-- `before-tests.txt`: the PR's tests on the filter of `main` f2e7994a. 14 passed, 18 failed. The tests drive `transcript_cleanup::clean`, extracted from `main` with no behaviour change (commit 2ff9220). The `custom_words` argument is left out, since that filter does not have it. After this run, `hesitations_keep_millimetres` became `hesitations_keep_units` and got the `3 hm` case.
-- `after-tests.txt`: full `cargo test` on 637a204. 279 passed, 0 failed.
+- `before-main-tests.txt`: the PR's final tests on the filter of `main` f2e7994a. 15 passed, 21 failed. The tests drive `transcript_cleanup::clean`, extracted from `main` with no behaviour change (commit 2ff9220). The `custom_words` argument is left out, since that filter does not have it.
+- `before-637a204-tests.txt`: the tests for `auto` with the app in another language and for the names in capitals, before their fix. 64 passed, 3 failed.
+- `after-tests.txt`: full `cargo test` on 67b436b. 283 passed, 0 failed.
 
-Run on macOS (Apple Silicon) with `cargo test --lib -- hesitations transcript_cleanup` before, `cargo test` after.
+Run on macOS (Apple Silicon).
