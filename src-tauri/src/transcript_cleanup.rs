@@ -1,7 +1,7 @@
 //! What happens to an engine's transcript before the user gets it: custom words,
 //! hesitation filter, then dictated punctuation.
 
-use crate::audio_toolkit::{apply_custom_words, filter_transcription_output};
+use crate::audio_toolkit::{apply_custom_words, base_language, filter_transcription_output};
 use crate::settings::AppSettings;
 use crate::spoken_punctuation;
 
@@ -28,12 +28,25 @@ pub fn clean(raw: &str, run: &EngineRun, settings: &AppSettings) -> String {
 
     let filtered = filter_transcription_output(
         &corrected,
-        if run.translated { "en" } else { run.language },
+        filter_language(run, &settings.app_language),
         &settings.custom_filler_words,
         &settings.custom_words,
     );
 
     spoken_punctuation::apply(&filtered, run.language, run.translated)
+}
+
+/// The language whose hesitations leave the transcript. When the engine was left to guess,
+/// the app language stands in: "um" is a word in German and Portuguese. An app in French
+/// or English keeps `"auto"`, which removes the hesitations of both.
+fn filter_language<'a>(run: &EngineRun<'a>, app_language: &'a str) -> &'a str {
+    if run.translated {
+        "en"
+    } else if run.language == "auto" && !matches!(base_language(app_language), "fr" | "en") {
+        app_language
+    } else {
+        run.language
+    }
 }
 
 #[cfg(test)]

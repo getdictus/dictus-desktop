@@ -207,7 +207,8 @@ fn whole_words(alternatives: &str) -> Regex {
     Regex::new(&format!(r"(?i)\b(?:{alternatives})\b")).unwrap()
 }
 
-fn base_language(lang: &str) -> &str {
+/// "pt" for "pt-BR".
+pub fn base_language(lang: &str) -> &str {
     lang.split(['-', '_']).next().unwrap_or(lang)
 }
 
@@ -308,6 +309,9 @@ fn is_inside_token(text: &str, start: usize, end: usize) -> bool {
     joined_before || joined_after
 }
 
+/// In capitals these are names, not sounds: "HM Treasury", "UM Montpellier".
+const NAMES_IN_CAPITALS: &[&str] = &["HM", "MM", "UH", "UM"];
+
 /// Whether the match is a unit, as in "5 mm".
 fn is_unit(text: &str, sound: &Match) -> bool {
     matches!(sound.as_str(), "mm" | "hm")
@@ -372,6 +376,7 @@ fn remove_hesitations(text: &str, pattern: &Regex, custom_words: &[String]) -> S
 
     for sound in pattern.find_iter(text) {
         if is_custom(sound.start())
+            || NAMES_IN_CAPITALS.contains(&sound.as_str())
             || is_unit(text, &sound)
             || is_inside_token(text, sound.start(), sound.end())
         {
