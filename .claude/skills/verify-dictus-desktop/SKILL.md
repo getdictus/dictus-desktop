@@ -336,7 +336,7 @@ $H/shot.sh 01-vm-dictus         # virsh screenshot (the whole VM screen: check i
 $H/cleanup.sh                   # destroy + revert to clean-no-vcredist, stop HTTP, delete installers, run lock
 ```
 
-`pr-test-build.yml` is `workflow_dispatch` with a PR number; its Windows x64 artifact is `handy-pr-<pr>-x86_64-pc-windows-msvc` (NSIS `*-setup.exe` and MSI), kept 30 days. `vm.sh fetch` refuses when no successful run has that artifact: dispatching the workflow is a CI action, ask first. `vm.sh ps '<powershell>'` runs any check in the guest (`vm-exec.py`, from Pierre's `gexec.py`).
+`pr-test-build.yml` is `workflow_dispatch` with a PR number; its Windows x64 artifact is `handy-pr-<pr>-x86_64-pc-windows-msvc` (NSIS `*-setup.exe` and MSI), kept 30 days. `vm.sh fetch` refuses when no successful run has that artifact: dispatching the workflow is a CI action, ask first, and pass `-f platforms=windows-x64` when only the VM needs it (names and rules: `BUILD.md` → Test builds of a pull request). `vm.sh ps '<powershell>'` runs any check in the guest (`vm-exec.py`, from Pierre's `gexec.py`).
 
 `vm.sh fetch-release <release-id> [nsis|msi]` takes a release, drafts included, and downloads its one Windows x64 asset (`*_x64-setup.exe`, the default, or `*_x64_*.msi`) by asset id through the API: `gh release download` looks up a tag, and a draft has none yet. The release id comes from `gh api repos/getdictus/dictus-desktop/releases --jq '.[] | "\(.id) \(.name) draft=\(.draft)"'`. It checks the size against the API and logs the sha256 in `report.txt`. One installer per run: for both types, run `start`…`cleanup` twice so each starts from the clean snapshot.
 

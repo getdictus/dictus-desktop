@@ -113,6 +113,27 @@ Set `DICTUS_DEV_NO_FOCUS=0` to get the release behaviour back in a dev build. Re
 
 On macOS the window can stay invisible when the current Space is a full-screen app. Open it from the tray when you need it.
 
+## Test builds of a pull request
+
+The `PR Test Build` workflow builds the installers of a PR on GitHub and posts the link on the PR. By default it builds all 7 platforms. Ask only for those you will test:
+
+```bash
+gh workflow run pr-test-build.yml -f pr_number=<pr> -f platforms=windows-x64,ubuntu-22.04
+```
+
+| Name               | Runner             | Installers          |
+| ------------------ | ------------------ | ------------------- |
+| `macos-arm64`      | `macos-26`         | dmg                 |
+| `macos-x64`        | `macos-latest`     | dmg                 |
+| `ubuntu-22.04`     | `ubuntu-22.04`     | deb (x64)           |
+| `ubuntu-24.04`     | `ubuntu-24.04`     | AppImage, rpm (x64) |
+| `ubuntu-24.04-arm` | `ubuntu-24.04-arm` | AppImage, deb, rpm  |
+| `windows-x64`      | `windows-latest`   | msi, exe            |
+| `windows-arm64`    | `windows-11-arm`   | msi, exe            |
+
+- **Ask for every platform you need in one run.** A new run cancels the one in progress for the same PR: starting Windows while an Ubuntu build runs cancels the Ubuntu build. A run that then fails on a mistyped name has cancelled it too.
+- **A release candidate still needs all 7 platforms.** Leave `platforms` out (or pass `all`) for the last build before a release.
+
 ## Linux Install (from source)
 
 > **Note:** The binary is named `handy` and Tauri bundle filenames use `Handy` — a full rename is planned for V2 (TECH-03).
