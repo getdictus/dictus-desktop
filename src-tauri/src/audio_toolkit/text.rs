@@ -1,6 +1,6 @@
 use natural::phonetics::soundex;
 use once_cell::sync::Lazy;
-use regex::Regex;
+use regex::{Match, Regex};
 use std::ops::Range;
 use strsim::levenshtein;
 
@@ -196,7 +196,7 @@ fn extract_punctuation(word: &str) -> (&str, &str) {
 }
 
 const FRENCH_HESITATIONS: &str = "e+u+h+|h+e+u+|h+u+m+|h+m+|m{2,}h+";
-const ENGLISH_HESITATIONS: &str = "u+h+|u+m+|u+h+m+|erm+";
+const ENGLISH_HESITATIONS: &str = "u+h+|u+m+|u+h+m+|erm+|h+m+|m{2,}";
 
 static FRENCH_PATTERN: Lazy<Regex> = Lazy::new(|| whole_words(FRENCH_HESITATIONS));
 static ENGLISH_PATTERN: Lazy<Regex> = Lazy::new(|| whole_words(ENGLISH_HESITATIONS));
@@ -303,6 +303,11 @@ fn is_inside_token(text: &str, start: usize, end: usize) -> bool {
     joined_before || joined_after
 }
 
+/// Whether the match is the unit in "5 mm".
+fn is_millimetres(text: &str, sound: &Match) -> bool {
+    sound.as_str() == "mm" && text[..sound.start()].trim_end().ends_with(char::is_numeric)
+}
+
 /// Where the user's custom words stand in `text`.
 fn custom_word_ranges(text: &str, custom_words: &[String]) -> Vec<Range<usize>> {
     custom_words
@@ -352,7 +357,10 @@ fn remove_hesitations(text: &str, pattern: &Regex, custom_words: &[String]) -> S
     };
 
     for sound in pattern.find_iter(text) {
-        if is_custom(sound.start()) || is_inside_token(text, sound.start(), sound.end()) {
+        if is_custom(sound.start())
+            || is_millimetres(text, &sound)
+            || is_inside_token(text, sound.start(), sound.end())
+        {
             continue;
         }
         copy(&mut out, &mut capitalize, copied, sound.start());
@@ -751,6 +759,7 @@ mod tests {
     fn hesitations_english_each_sound_and_elongation() {
         for sound in [
             "uh", "uhhh", "uuuh", "Uh", "UH", "um", "ummm", "uuum", "erm", "ermm", "uhm", "uhmm",
+            "hm", "hmm", "hmmm", "Hmm", "mm", "mmm", "mmmm",
         ] {
             for lang in ["en", "en-US", "auto"] {
                 assert_eq!(
@@ -765,6 +774,7 @@ mod tests {
     #[test]
     fn hesitations_follow_the_known_language() {
         assert_eq!(filter("je um pense", "fr"), "je um pense");
+        assert_eq!(filter("je mm pense", "fr"), "je mm pense");
         assert_eq!(filter("I euh think", "en"), "I euh think");
         assert_eq!(filter("tenho um gato", "pt"), "tenho um gato");
     }
@@ -800,7 +810,8 @@ mod tests {
         hesitations_keep_ah: "ah",
         hesitations_keep_eh: "eh",
         hesitations_keep_ha: "ha",
-        hesitations_keep_mm: "mm",
+        hesitations_keep_ehh: "ehh",
+        hesitations_keep_mh: "mh",
     }
 
     #[test]
@@ -814,6 +825,14 @@ mod tests {
         ] {
             assert_eq!(filter(text, "auto"), text);
         }
+    }
+
+    #[test]
+    fn hesitations_keep_millimetres() {
+        for lang in ["fr", "en", "auto"] {
+            assert_eq!(filter("5 mm, or 5mm", lang), "5 mm, or 5mm", "in {lang}");
+        }
+        assert_eq!(filter("5, mm, or 6", "en"), "5, or 6");
     }
 
     #[test]
