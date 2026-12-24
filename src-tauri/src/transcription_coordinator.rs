@@ -17,6 +17,8 @@ enum Command {
         hotkey_string: String,
         is_pressed: bool,
         push_to_talk: bool,
+        /// [`StartRequests::now`] when the input was received.
+        requested_at: u64,
     },
     Cancel {
         recording_was_active: bool,
@@ -307,8 +309,15 @@ impl StartRequests {
         start: impl FnOnce(&mut S),
         abort: impl FnOnce(&mut S),
     ) {
-        let _ = (requested_at, abort);
+        if self.now() != requested_at {
+            debug!("Start skipped: cancelled before it ran");
+            return;
+        }
         start(state);
+        if self.now() != requested_at {
+            debug!("Start undone: cancelled while it ran");
+            abort(state);
+        }
     }
 }
 
@@ -317,6 +326,7 @@ impl StartRequests {
 /// the async transcribe-paste pipeline.
 pub struct TranscriptionCoordinator {
     tx: Sender<Command>,
+    starts: StartRequests,
 }
 
 pub fn is_transcribe_binding(id: &str) -> bool {
@@ -326,6 +336,8 @@ pub fn is_transcribe_binding(id: &str) -> bool {
 impl TranscriptionCoordinator {
     pub fn new(app: AppHandle) -> Self {
         let (tx, rx) = mpsc::channel();
+        let starts = StartRequests::default();
+        let requests = starts.clone();
 
         thread::spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -339,7 +351,20 @@ impl TranscriptionCoordinator {
                             hotkey_string,
                             is_pressed,
                             push_to_talk,
+                            requested_at,
                         } => {
+                            let start_unless_cancelled = |stage: &mut Stage| {
+                                requests.run(
+                                    requested_at,
+                                    stage,
+                                    |stage| start(&app, stage, &binding_id, &hotkey_string),
+                                    |stage| {
+                                        crate::utils::abort_current_operation(&app);
+                                        *stage = Stage::Idle;
+                                        release_dictation(&app);
+                                    },
+                                );
+                            };
                             // Debounce rapid-fire press events (key repeat / double-tap).
                             // Releases always pass through for push-to-talk.
                             if is_pressed {
@@ -353,7 +378,7 @@ impl TranscriptionCoordinator {
 
                             if push_to_talk {
                                 if is_pressed && matches!(stage, Stage::Idle) {
-                                    start(&app, &mut stage, &binding_id, &hotkey_string);
+                                    start_unless_cancelled(&mut stage);
                                 } else if !is_pressed
                                     && matches!(&stage, Stage::Recording(id) if id == &binding_id)
                                 {
@@ -362,7 +387,7 @@ impl TranscriptionCoordinator {
                             } else if is_pressed {
                                 match &stage {
                                     Stage::Idle => {
-                                        start(&app, &mut stage, &binding_id, &hotkey_string);
+                                        start_unless_cancelled(&mut stage);
                                     }
                                     Stage::Recording(id) if id == &binding_id => {
                                         stop(&app, &mut stage, &binding_id, &hotkey_string);
@@ -377,7 +402,10 @@ impl TranscriptionCoordinator {
                             recording_was_active,
                         } => {
                             // Don't reset during processing — wait for the pipeline to finish.
+                            // Nor when a new press is already recording: this cancel is
+                            // older than it.
                             if !matches!(stage, Stage::Processing)
+                                && !is_recording(&app)
                                 && (recording_was_active || matches!(stage, Stage::Recording(_)))
                             {
                                 stage = Stage::Idle;
@@ -397,7 +425,7 @@ impl TranscriptionCoordinator {
             }
         });
 
-        Self { tx }
+        Self { tx, starts }
     }
 
     /// Send a keyboard/signal input event for a transcribe binding.
@@ -416,11 +444,18 @@ impl TranscriptionCoordinator {
                 hotkey_string: hotkey_string.to_string(),
                 is_pressed,
                 push_to_talk,
+                requested_at: self.starts.now(),
             })
             .is_err()
         {
             warn!("Transcription coordinator channel closed");
         }
+    }
+
+    /// Cancels every start requested so far that is not recording yet. Call
+    /// before checking the recorder: a start this misses is already recording.
+    pub fn cancel_requested_starts(&self) {
+        self.starts.cancel();
     }
 
     pub fn notify_cancel(&self, recording_was_active: bool) {
@@ -451,6 +486,11 @@ fn release_dictation(app: &AppHandle) {
     crate::audio_feedback::end_session();
 }
 
+fn is_recording(app: &AppHandle) -> bool {
+    app.try_state::<Arc<AudioRecordingManager>>()
+        .is_some_and(|a| a.is_recording())
+}
+
 fn start(app: &AppHandle, stage: &mut Stage, binding_id: &str, hotkey_string: &str) {
     // An imported-file job owns the engine for its whole run; starting a
     // dictation on top of it would fight over the same model and overlay.
@@ -473,10 +513,7 @@ fn start(app: &AppHandle, stage: &mut Stage, binding_id: &str, hotkey_string: &s
         Arc::clone(a)
     };
     action.start(app, binding_id, hotkey_string);
-    if app
-        .try_state::<Arc<AudioRecordingManager>>()
-        .is_some_and(|a| a.is_recording())
-    {
+    if is_recording(app) {
         *stage = Stage::Recording(binding_id.to_string());
     } else {
         debug!("Start for '{binding_id}' did not begin recording; staying idle");

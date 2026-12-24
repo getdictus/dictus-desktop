@@ -17,6 +17,20 @@ pub use crate::tray::*;
 pub fn cancel_current_operation(app: &AppHandle) {
     info!("Initiating operation cancellation...");
 
+    // First, so that a start requested before this cancel and not recording
+    // yet either sees it, or is already recording below (#149).
+    if let Some(coordinator) = app.try_state::<TranscriptionCoordinator>() {
+        coordinator.cancel_requested_starts();
+    }
+
+    abort_current_operation(app);
+
+    info!("Operation cancellation completed - returned to idle state");
+}
+
+/// Stops and discards what runs now and brings the app back to idle, without
+/// cancelling presses still waiting to start.
+pub(crate) fn abort_current_operation(app: &AppHandle) {
     // Disarm any pending start feedback (overlay + start cue) before cancelling
     // the recorder, so the feedback thread cannot show the pill or queue the
     // start cue once cancellation has begun (#137).
@@ -53,8 +67,6 @@ pub fn cancel_current_operation(app: &AppHandle) {
     if let Some(coordinator) = app.try_state::<TranscriptionCoordinator>() {
         coordinator.notify_cancel(recording_was_active);
     }
-
-    info!("Operation cancellation completed - returned to idle state");
 }
 
 /// Check if using the Wayland display server protocol
