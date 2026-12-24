@@ -49,9 +49,45 @@ Click on ✕, then again in the same place about 0.5 s later, after the fade and
 
 A click on the visible circle still cancels.
 
-## End of post-processing, in a browser only
+## End of post-processing, in a browser
 
-The 700 ms outro of the processing state was not driven in the app (it needs a language model). The real component of `d93bde3` was run in Chromium with the Tauri IPC mocked (`tools/browser`), 3 runs per state: pill and circle have the same opacity on every frame. They fade from about 725 to 958 ms after `hide-overlay` for processing, and from about 45 to 277 ms for transcribing.
+This section is about `d93bde3`. The end of a Smart Mode dictation in the real app is in the next one. The real component of `d93bde3` was run in Chromium with the Tauri IPC mocked (`tools/browser`), 3 runs per state: pill and circle have the same opacity on every frame. They fade from about 725 to 958 ms after `hide-overlay` for processing, and from about 45 to 277 ms for transcribing.
+
+## A dictation started during the outro (second review of `d477fbc6`)
+
+The end of a Smart Mode dictation plays a 700 ms outro, then a timeout hides the overlay. `d477fbc6` did not keep the ID of that timeout, so it also hid the overlay of a dictation started meanwhile. Fixed in `0935968`. Everything is in `outro/`.
+
+| | Commit | sha256 of the debug .deb |
+| --- | --- | --- |
+| Red | `d477fbc6ea821ee79d56f161dec4908443dc121a` | `b3f68f84d20b77271153767788188f8612a5cd50570405adcae4863e249743ac` |
+| Green | `0935968` (`d477fbc6` plus the fix and its test) | `b20b4f32cf18e372ae467cbf70f08db0a1fef9461e3c920b515abce7bf99f6b9` |
+
+**In the real app.** Same worktree, nested GNOME, empty profile, Parakeet V3, active Smart Mode "Clean Up". Its provider is the default "Custom (local)" on `http://localhost:11434/v1`, where `tools/stub.py` answers after 1.5 s with a fixed text: no key, no model, no outside service. The new dictation is a `SIGUSR2` sent 100 ms after the paste, which is when the app hides the overlay. The app logs its new overlay 307 to 319 ms after the press, so at about +410 ms, inside the 700 ms. Then one real click on the ✕, about 1.75 s after the paste. Times are ms after the paste.
+
+| Run | Pill and circle | Cancellations logged for the click |
+| --- | --- | --- |
+| Red, 3 of 3 | gone at +975, +990, +961, while the new recording runs | 0, 0, 0 |
+| Green, 4 of 4 | up until the click, then leave together | 1, 1, 1, 1 |
+| Normal end, red | together, gone at +969 | |
+| Normal end, green, 2 runs | together, gone at +1005 (circle +972, one frame earlier) and +970 | |
+
+`sheet-again.png` and `sheet-end.png`: red on the left, green on the right. One more green attempt stopped before its paste, right after its first recording had started, while other builds had the machine swapping. It shows nothing either way and is not counted.
+
+**In Chromium, IPC mocked.** The new `tests/overlay-outro.spec.ts` of the PR, 3 repeats: `chromium-red-d477fbc6.txt` (the new dictation fails 3 of 3: pill 0, circle 0, 0 cancellations) and `chromium-green-fix.txt` (9 of 9). The second test sends a hide while `show-overlay` still waits for the settings. It passes on `d477fbc6`, and fails if the fix clears the timeout without also resetting the outro start time.
+
+**Earlier cases, run again on `0935968`** (`outro/fix-*.mp4`, one run each):
+
+| Case | Pill and circle |
+| --- | --- |
+| Text inserted, X11, 75 of 75 characters in the xterm | together |
+| Text inserted, GNOME | within one frame |
+| ✕ while recording, GNOME | within one frame, 1 cancellation |
+| Mouse on the circle while transcribing | within one frame, 85 px as measured before |
+| Second click 0.5 s after the first | together, 1 cancellation |
+
+A first video of the ✕ case stopped before the click (17 frames, machine loaded), so the GNOME series was run a second time; these are the videos of that second series.
+
+The other files of this folder were made on `d93bde31`. They still stand as before/after proofs of the shared fade and the round circle, which this fix does not touch.
 
 ## The Escape key cannot be tested on Linux
 
@@ -60,7 +96,8 @@ The cancel shortcut is disabled on Linux in the code, in both shortcut implement
 ## Not tested
 
 - The real Escape key (above).
+- A new dictation started from the keyboard shortcut (a signal starts it here), or with the start sound playing (this machine has no audio output, so the app gave up on it after about 300 ms).
 - The hover and ✕ in the post-processing state in the real app; ✕ clicked while transcribing in the real app (in Chromium only).
 - Windows.
 
-`timings.txt` has the computed lines, `tools/` the scripts: `suite.sh` (one app run), `gap.py` (closing), `circle.py` (diameter), `sheet.py` (frame sheets).
+`timings.txt` has the computed lines, `tools/` the scripts: `suite.sh` (one app run), `gap.py` (closing), `circle.py` (diameter), `sheet.py` (frame sheets). For `outro/`: `stub.py`, `smart-setup.sh` (launch and settings), `smart-run.sh` with `again.py` (one dictation), `smart_gap.py` (times and sheets, output in `outro/timings.txt`).

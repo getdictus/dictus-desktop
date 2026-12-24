@@ -1,0 +1,57 @@
+d477fbc6: new dictation
+events, ms from the paste: {'paste': 0, 'press': 100, 'click': 1740}
+  pill: up at 0, gone at +975; at the end of the video (+5775): not shown
+  circle: up at 0, gone at +975; at the end of the video (+5775): not shown
+  largest opacity difference pill/circle: 0.01
+d477fbc6: new dictation
+events, ms from the paste: {'paste': 0, 'press': 101, 'click': 1767}
+  pill: up at 0, gone at +990; at the end of the video (+5657): not shown
+  circle: up at 0, gone at +990; at the end of the video (+5657): not shown
+  largest opacity difference pill/circle: 0.04
+d477fbc6: new dictation
+events, ms from the paste: {'paste': 0, 'press': 100, 'click': 1753}
+  pill: up at 0, gone at +961; at the end of the video (+5828): not shown
+  circle: up at 0, gone at +961; at the end of the video (+5828): not shown
+  largest opacity difference pill/circle: 0.02
+0935968: new dictation
+events, ms from the paste: {'paste': 0, 'press': 100, 'click': 1822}
+  pill: up at 0, gone at +2376; at the end of the video (+5610): not shown
+  circle: up at 0, gone at +2376; at the end of the video (+5610): not shown
+  largest opacity difference pill/circle: 0.15
+0935968: new dictation
+events, ms from the paste: {'paste': 0, 'press': 100, 'click': 1751}
+  pill: up at 0, gone at +2401; at the end of the video (+4868): not shown
+  circle: up at 0, gone at +2368; at the end of the video (+4868): not shown
+  largest opacity difference pill/circle: 0.04
+0935968: new dictation
+events, ms from the paste: {'paste': 0, 'press': 100, 'click': 1756}
+  pill: up at 0, gone at +2335; at the end of the video (+5702): not shown
+  circle: up at 0, gone at +2335; at the end of the video (+5702): not shown
+  largest opacity difference pill/circle: 0.10
+0935968: new dictation
+events, ms from the paste: {'paste': 0, 'press': 100, 'click': 1760}
+  pill: up at 0, gone at +2272; at the end of the video (+5606): not shown
+  circle: up at 0, gone at +2272; at the end of the video (+5606): not shown
+  largest opacity difference pill/circle: 0.04
+d477fbc6: normal end
+events, ms from the paste: {'paste': 0}
+  pill: up at 0, gone at +969; at the end of the video (+5836): not shown
+  circle: up at 0, gone at +969; at the end of the video (+5836): not shown
+  largest opacity difference pill/circle: 0.04
+0935968: normal end
+events, ms from the paste: {'paste': 0}
+  pill: up at 0, gone at +1005; at the end of the video (+5539): not shown
+  circle: up at 0, gone at +972; at the end of the video (+5539): not shown
+  largest opacity difference pill/circle: 0.03
+0935968: normal end
+events, ms from the paste: {'paste': 0}
+  pill: up at 0, gone at +970; at the end of the video (+5804): not shown
+  circle: up at 0, gone at +970; at the end of the video (+5804): not shown
+  largest opacity difference pill/circle: 0.05
+
+fix-wayland-text.mp4: pill fades 1933-2167 ms, circle fades 1933-2133 ms, circle gone -33 ms after the pill
+fix-hover-transcribing.mp4: pill fades 2033-2267 ms, circle fades 2033-2233 ms, circle gone -33 ms after the pill
+fix-x.mp4: pill fades 1400-1633 ms, circle fades 1367-1600 ms, circle gone -33 ms after the pill
+fix-second-click.mp4: pill fades 1400-1633 ms, circle fades 1400-1633 ms, circle gone +0 ms after the pill
+fix-x11-text.mp4: pill fades 1967-2200 ms, circle fades 1967-2200 ms, circle gone +0 ms after the pill
+fix-hover-transcribing.mp4: 18 frame(s), diameter 85-85 px, dark run on the window's top row 14-14 px

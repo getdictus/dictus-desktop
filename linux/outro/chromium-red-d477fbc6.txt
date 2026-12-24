@@ -1,0 +1,101 @@
+RecordingOverlay.tsx: 3472350, HEAD d477fbc, diff in src: 0 lines
+
+Running 9 tests using 1 worker
+
+  ✘  1 [chromium] › tests/overlay-outro.spec.ts:65:1 › a dictation started during the outro keeps its overlay (6.2s)
+  ✓  2 [chromium] › tests/overlay-outro.spec.ts:88:1 › a hide right after that new dictation is not ignored (2.6s)
+  ✓  3 [chromium] › tests/overlay-outro.spec.ts:107:1 › without a new dictation the pill and the circle leave together (2.4s)
+  ✘  4 [chromium] › tests/overlay-outro.spec.ts:65:1 › a dictation started during the outro keeps its overlay (2.2s)
+  ✓  5 [chromium] › tests/overlay-outro.spec.ts:88:1 › a hide right after that new dictation is not ignored (2.6s)
+  ✓  6 [chromium] › tests/overlay-outro.spec.ts:107:1 › without a new dictation the pill and the circle leave together (2.4s)
+  ✘  7 [chromium] › tests/overlay-outro.spec.ts:65:1 › a dictation started during the outro keeps its overlay (2.2s)
+  ✓  8 [chromium] › tests/overlay-outro.spec.ts:88:1 › a hide right after that new dictation is not ignored (2.6s)
+  ✓  9 [chromium] › tests/overlay-outro.spec.ts:107:1 › without a new dictation the pill and the circle leave together (2.4s)
+
+
+  1) [chromium] › tests/overlay-outro.spec.ts:65:1 › a dictation started during the outro keeps its overlay 
+
+    Error: expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 3
+    + Received  + 3
+
+      Object {
+    -   "cancels": 1,
+    -   "circle": 1,
+    -   "pill": 1,
+    +   "cancels": 0,
+    +   "circle": 0,
+    +   "pill": 0,
+      }
+
+      79 |   const last = frames[frames.length - 1];
+      80 |   const cancels = await page.evaluate(() => window.__cancels);
+    > 81 |   expect({ pill: last.pill, circle: last.circle, cancels }).toEqual({
+         |                                                             ^
+      82 |     pill: 1,
+      83 |     circle: 1,
+      84 |     cancels: 1,
+        at tests/overlay-outro.spec.ts:81:61
+
+    Error Context: ../../../../tmp/dictus-140c/pw/overlay-outro-a-dictation--527fa-the-outro-keeps-its-overlay-chromium/error-context.md
+
+  2) [chromium] › tests/overlay-outro.spec.ts:65:1 › a dictation started during the outro keeps its overlay 
+
+    Error: expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 3
+    + Received  + 3
+
+      Object {
+    -   "cancels": 1,
+    -   "circle": 1,
+    -   "pill": 1,
+    +   "cancels": 0,
+    +   "circle": 0,
+    +   "pill": 0,
+      }
+
+      79 |   const last = frames[frames.length - 1];
+      80 |   const cancels = await page.evaluate(() => window.__cancels);
+    > 81 |   expect({ pill: last.pill, circle: last.circle, cancels }).toEqual({
+         |                                                             ^
+      82 |     pill: 1,
+      83 |     circle: 1,
+      84 |     cancels: 1,
+        at tests/overlay-outro.spec.ts:81:61
+
+    Error Context: ../../../../tmp/dictus-140c/pw/overlay-outro-a-dictation--527fa-the-outro-keeps-its-overlay-chromium-repeat1/error-context.md
+
+  3) [chromium] › tests/overlay-outro.spec.ts:65:1 › a dictation started during the outro keeps its overlay 
+
+    Error: expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 3
+    + Received  + 3
+
+      Object {
+    -   "cancels": 1,
+    -   "circle": 1,
+    -   "pill": 1,
+    +   "cancels": 0,
+    +   "circle": 0,
+    +   "pill": 0,
+      }
+
+      79 |   const last = frames[frames.length - 1];
+      80 |   const cancels = await page.evaluate(() => window.__cancels);
+    > 81 |   expect({ pill: last.pill, circle: last.circle, cancels }).toEqual({
+         |                                                             ^
+      82 |     pill: 1,
+      83 |     circle: 1,
+      84 |     cancels: 1,
+        at tests/overlay-outro.spec.ts:81:61
+
+    Error Context: ../../../../tmp/dictus-140c/pw/overlay-outro-a-dictation--527fa-the-outro-keeps-its-overlay-chromium-repeat2/error-context.md
+
+  3 failed
+    [chromium] › tests/overlay-outro.spec.ts:65:1 › a dictation started during the outro keeps its overlay 
+    [chromium] › tests/overlay-outro.spec.ts:65:1 › a dictation started during the outro keeps its overlay 
+    [chromium] › tests/overlay-outro.spec.ts:65:1 › a dictation started during the outro keeps its overlay 
+  6 passed (40.2s)
