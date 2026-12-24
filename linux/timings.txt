@@ -1,0 +1,22 @@
+before-wayland-text.mp4: pill fades 2233-2467 ms, circle fades 3333-3333 ms, circle gone +867 ms after the pill
+before-hover-transcribing.mp4: pill fades 1933-2167 ms, circle fades 3033-3033 ms, circle gone +867 ms after the pill
+before-x.mp4: pill fades 1400-1633 ms, circle fades 2467-2467 ms, circle gone +833 ms after the pill
+before-second-click.mp4: pill fades 1367-1633 ms, circle fades 2467-2467 ms, circle gone +833 ms after the pill
+before-x11-text.mp4: pill fades 1967-2167 ms, circle fades 3000-3000 ms, circle gone +833 ms after the pill
+before-hover-transcribing.mp4: 26 frame(s), diameter 90-90 px, dark run on the window's top row 38-38 px
+before-wayland-text.mp4: 23 frame(s), diameter 84-84 px, dark run on the window's top row 13-13 px
+after-wayland-text.mp4: pill fades 2033-2267 ms, circle fades 2033-2267 ms, circle gone +0 ms after the pill
+after-hover-transcribing.mp4: pill fades 2167-2367 ms, circle fades 2167-2367 ms, circle gone +0 ms after the pill
+after-x.mp4: pill fades 1400-1633 ms, circle fades 1400-1633 ms, circle gone +0 ms after the pill
+after-second-click.mp4: pill fades 1367-1633 ms, circle fades 1367-1600 ms, circle gone -33 ms after the pill
+after-x11-text.mp4: pill fades 1967-2200 ms, circle fades 1967-2200 ms, circle gone +0 ms after the pill
+after-hover-transcribing.mp4: 23 frame(s), diameter 85-85 px, dark run on the window's top row 14-14 px
+after-wayland-text.mp4: 18 frame(s), diameter 85-85 px, dark run on the window's top row 14-14 px
+
+# Real component of d93bde3 in Chromium, IPC mocked (tools/browser). ms after hide-overlay: [below 95 %, below 5 %]
+transcribing {"pill":[55,288],"circle":[55,288],"maxDiff":0} cancels: visible click 1 after a click on the hidden circle 1
+processing {"pill":[724,957],"circle":[724,957],"maxDiff":0} cancels: visible click 1 after a click on the hidden circle 1
+transcribing {"pill":[40,273],"circle":[40,273],"maxDiff":0} cancels: visible click 1 after a click on the hidden circle 1
+processing {"pill":[727,960],"circle":[727,960],"maxDiff":0} cancels: visible click 1 after a click on the hidden circle 1
+transcribing {"pill":[38,271],"circle":[38,271],"maxDiff":0} cancels: visible click 1 after a click on the hidden circle 1
+processing {"pill":[724,958],"circle":[724,958],"maxDiff":0} cancels: visible click 1 after a click on the hidden circle 1
