@@ -1,9 +1,9 @@
 use crate::settings::get_settings;
 use crate::transcription_coordinator::Received;
 use crate::TranscriptionCoordinator;
-#[cfg(unix)]
-use log::debug;
 use log::warn;
+#[cfg(unix)]
+use log::{debug, error};
 use tauri::{AppHandle, Manager};
 
 /// Legacy combined transcribe + post-process trigger id, predating Smart Modes.
@@ -13,6 +13,11 @@ const LEGACY_POST_PROCESS_ID: &str = "transcribe_with_post_process";
 use signal_hook::consts::{SIGUSR1, SIGUSR2};
 #[cfg(unix)]
 use signal_hook::iterator::Signals;
+#[cfg(unix)]
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc,
+};
 #[cfg(unix)]
 use std::thread;
 
@@ -66,16 +71,75 @@ fn forward_trigger(
     coordinator.send_input(received, &effective_id, source, true, false);
 }
 
+/// The last signal of one kind, as noted by the signal handler: the thread that
+/// reads the signals may only wake up after a later cancel (#149).
 #[cfg(unix)]
-pub fn setup_signal_handler(app_handle: AppHandle, mut signals: Signals) {
+struct SignalPress {
+    /// [`Received`] of the last signal, or [`Self::NONE`] once taken.
+    received: Arc<AtomicU64>,
+    #[allow(dead_code)]
+    cancels: Arc<AtomicU64>,
+}
+
+#[cfg(unix)]
+impl SignalPress {
+    const NONE: u64 = u64::MAX;
+
+    fn register(signal: i32, coordinator: &TranscriptionCoordinator) -> std::io::Result<Self> {
+        let cancels = coordinator.cancel_count();
+        let received = Arc::new(AtomicU64::new(Self::NONE));
+        let noted = Arc::clone(&received);
+        let count = Arc::clone(&cancels);
+        // SAFETY: the handler only loads and stores atomics, which is allowed
+        // in a signal handler, and it cannot panic.
+        unsafe {
+            signal_hook::low_level::register(signal, move || {
+                noted.store(count.load(Ordering::SeqCst), Ordering::SeqCst);
+            })?;
+        }
+        Ok(Self { received, cancels })
+    }
+
+    /// `None` if this signal was already taken together with the one before.
+    fn take(&self) -> Option<Received> {
+        match self.received.swap(Self::NONE, Ordering::SeqCst) {
+            Self::NONE => None,
+            _ => Some(Received(self.cancels.load(Ordering::SeqCst))),
+        }
+    }
+}
+
+#[cfg(unix)]
+pub fn setup_signal_handler(app_handle: AppHandle) {
+    let registered = {
+        let Some(coordinator) = app_handle.try_state::<TranscriptionCoordinator>() else {
+            warn!("TranscriptionCoordinator not initialized");
+            return;
+        };
+        // Handlers run in the order they were registered: the press is noted
+        // before the thread below is woken.
+        SignalPress::register(SIGUSR1, &coordinator).and_then(|usr1| {
+            let usr2 = SignalPress::register(SIGUSR2, &coordinator)?;
+            Ok((usr1, usr2, Signals::new([SIGUSR1, SIGUSR2])?))
+        })
+    };
+    let (usr1, usr2, mut signals) = match registered {
+        Ok(registered) => registered,
+        Err(e) => {
+            error!("Failed to register the signal handlers: {e}");
+            return;
+        }
+    };
     debug!("Signal handlers registered (SIGUSR1, SIGUSR2)");
     thread::spawn(move || {
         for sig in signals.forever() {
-            let received = crate::transcription_coordinator::received(&app_handle);
-            let (binding_id, signal_name) = match sig {
-                SIGUSR1 => ("transcribe_with_post_process", "SIGUSR1"),
-                SIGUSR2 => ("transcribe", "SIGUSR2"),
+            let (press, binding_id, signal_name) = match sig {
+                SIGUSR1 => (&usr1, "transcribe_with_post_process", "SIGUSR1"),
+                SIGUSR2 => (&usr2, "transcribe", "SIGUSR2"),
                 _ => continue,
+            };
+            let Some(received) = press.take() else {
+                continue;
             };
             debug!("Received {signal_name}");
             send_transcription_input(&app_handle, received, binding_id, signal_name);
@@ -104,6 +168,29 @@ mod tests {
         );
         coordinator.flush();
         assert!(!app.is_recording(), "{:?}", app.log());
+    }
+
+    /// #149: the cancel comes after the signal, but before the thread that
+    /// reads the signals has woken up.
+    #[cfg(unix)]
+    #[test]
+    fn cancel_before_the_signal_thread_wakes_up_keeps_it_from_recording() {
+        let (coordinator, app) = crate::transcription_coordinator::fake::coordinator();
+        let press = SignalPress::register(SIGUSR2, &coordinator).unwrap();
+        let send = |received| {
+            forward_trigger(&coordinator, received, "transcribe", "SIGUSR2", || None);
+            coordinator.flush();
+        };
+
+        signal_hook::low_level::raise(SIGUSR2).unwrap();
+        coordinator.cancel();
+        send(press.take().unwrap());
+        assert!(!app.is_recording(), "{:?}", app.log());
+
+        signal_hook::low_level::raise(SIGUSR2).unwrap();
+        send(press.take().unwrap());
+        assert!(app.is_recording(), "{:?}", app.log());
+        assert_eq!(press.take(), None);
     }
 
     #[test]

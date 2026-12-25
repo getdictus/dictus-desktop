@@ -1,6 +1,7 @@
 use crate::actions::ACTION_MAP;
 use crate::managers::audio::AudioRecordingManager;
 use log::{debug, error, warn};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
@@ -12,7 +13,7 @@ const DEBOUNCE: Duration = Duration::from_millis(30);
 /// Which cancels an input comes after: taken the moment Dictus receives it
 /// ([`received`]), before any settings lookup, and carried to the coordinator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Received(u64);
+pub struct Received(pub(crate) u64);
 
 /// Commands processed sequentially by the coordinator thread.
 enum Command {
@@ -146,6 +147,8 @@ struct CancelShared {
 /// mutually exclusive: whoever wins decides whether paste and persistence run.
 #[derive(Clone)]
 pub struct DictationCancel {
+    /// Same value as `epoch`, for a signal handler, which cannot take the lock.
+    count: Arc<AtomicU64>,
     epoch_tx: Arc<tokio::sync::watch::Sender<u64>>,
     shared: Arc<Mutex<CancelShared>>,
 }
@@ -153,6 +156,7 @@ pub struct DictationCancel {
 impl DictationCancel {
     pub fn new() -> Self {
         Self {
+            count: Arc::new(AtomicU64::new(0)),
             epoch_tx: Arc::new(tokio::sync::watch::Sender::new(0)),
             shared: Arc::new(Mutex::new(CancelShared {
                 epoch: 0,
@@ -168,7 +172,7 @@ impl DictationCancel {
     }
 
     fn received(&self) -> Received {
-        Received(self.lock().epoch)
+        Received(self.count.load(Ordering::SeqCst))
     }
 
     /// Whether a cancel came that the coordinator has not cleaned up after yet:
@@ -218,6 +222,7 @@ impl DictationCancel {
     pub fn cancel(&self) -> bool {
         let mut shared = self.lock();
         shared.epoch += 1;
+        self.count.store(shared.epoch, Ordering::SeqCst);
         let in_flight = !shared.pipelines.is_empty();
         for (_, status) in &mut shared.pipelines {
             if *status == PipelineStatus::Active {
@@ -493,6 +498,12 @@ impl TranscriptionCoordinator {
 
     pub(crate) fn received(&self) -> Received {
         self.cancel.received()
+    }
+
+    /// The value [`received`](Self::received) reads, for a signal handler.
+    #[cfg(unix)]
+    pub(crate) fn cancel_count(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.cancel.count)
     }
 
     fn send(&self, cmd: Command) {
