@@ -1,0 +1,4 @@
+#!/bin/sh
+# The system's wpctl on the machine's own PipeWire, after a delay (ms, in the file "delay") when it unmutes.
+[ "$1 $3" = "set-mute 0" ] && sleep "$(awk '{print $1 / 1000}' "$(dirname "$0")/delay")"
+XDG_RUNTIME_DIR=/run/user/$(id -u) exec /usr/bin/wpctl "$@"

@@ -1,0 +1,5 @@
+head signal, load 1.76
+signal        0 ms: valid 5, cancel received 5, microphone still on 2 s later 0 of 5; pasted 0, other changes []
+signal: presses dropped before the start 0
+signal: 5 attempts, invalid 0 [], not idle after the clean-up cancel 0
+SIGUSR1 seen: 0

@@ -1,0 +1,33 @@
+warning: unused import: `super::*`
+running 29 tests
+test actions::actions_tests::end_sound_is_dropped_when_a_new_dictation_started_during_the_paste ... ok
+test actions::actions_tests::end_sound_plays_at_once_when_nothing_is_muted ... ok
+test actions::actions_tests::failed_delivery_is_reported_without_the_end_sound ... ok
+test audio_feedback::tests::end_sound_queued_after_the_release_pushes_the_close_back ... ok
+test actions::actions_tests::end_sound_queues_only_when_text_was_actually_inserted ... ok
+test audio_feedback::tests::output_closes_close_after_past_the_end_sound ... ok
+test actions::actions_tests::paste_does_not_wait_for_the_unmute ... ok
+test actions::actions_tests::nothing_pasted_neither_waits_nor_plays ... ok
+test actions::actions_tests::end_sound_is_dropped_when_a_new_dictation_starts_during_its_wait ... ok
+test managers::audio::mute_tests::aborted_exit_mutes_again_a_dictation_still_recording ... ok
+test exit::tests::exit_while_muted_unmutes_and_allows_no_new_mute ... ok
+test managers::audio::mute_tests::cancel_stops_the_capture_before_unmuting ... ok
+test managers::audio::mute_tests::lazy_close_racing_with_start_cannot_clear_new_mute_session ... ok
+test managers::audio::mute_tests::aborted_exit_mutes_nothing_once_the_dictation_ended ... ok
+test managers::audio::mute_tests::stop_or_cancel_during_start_sound_prevents_late_mute ... ok
+test managers::audio::mute_tests::mute_applies_immediately_when_audio_feedback_is_disabled ... ok
+test managers::audio::mute_tests::mute_applies_only_after_both_stream_and_sound_regardless_of_order ... ok
+test managers::audio::mute_tests::late_sound_from_previous_session_cannot_mute_new_session ... ok
+test managers::audio::mute_tests::cancel_clears_mute_before_idle_and_blocks_waking_cue_during_recorder_shutdown ... ok
+test actions::actions_tests::dictation_is_discarded_while_the_app_exits ... ok
+test managers::audio::mute_tests::mute_stays_off_when_setting_is_disabled ... ok
+test managers::audio::mute_tests::mute_of_an_ended_dictation_never_runs_in_the_next_one ... ok
+test managers::audio::mute_tests::mute_already_started_is_undone_only_once_the_capture_stopped ... ok
+test managers::audio::mute_tests::mute_not_started_yet_is_withdrawn_by_the_cancel ... ok
+test managers::audio::mute_tests::cancel_stops_the_capture_while_the_mute_of_the_start_is_stuck ... ok
+test managers::audio::mute_tests::mute_running_when_its_dictation_ends_is_undone ... ok
+test managers::audio::mute_tests::cancel_stops_the_capture_while_the_mute_after_the_start_sound_is_stuck ... ok
+test exit::tests::exit_waits_for_a_committed_save ... ok
+test exit::tests::exit_waits_for_the_unmute_but_not_for_ever ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 287 filtered out; finished in 0.02s
+exit=0

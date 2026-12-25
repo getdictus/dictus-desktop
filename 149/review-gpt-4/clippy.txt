@@ -1,0 +1,6 @@
+warning: `dictus` (lib) generated 19 warnings (run `cargo clippy --fix --lib -p dictus -- ` to apply 16 suggestions)
+warning: `dictus` (example "translation_ab") generated 1 warning
+warning: `dictus` (example "rewrite_modes") generated 1 warning
+warning: `dictus` (lib test) generated 20 warnings (19 duplicates) (run `cargo clippy --fix --lib -p dictus --tests -- ` to apply 1 suggestion)
+warning: `dictus` (manifest) generated 1 warning
+exit=0

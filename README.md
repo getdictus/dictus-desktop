@@ -41,3 +41,5 @@ Review of `824b06a`: see [`149/review-gpt/`](./149/review-gpt/README.md).
 Second review, of `fbad717`: see [`149/review-gpt-2/`](./149/review-gpt-2/README.md).
 
 Third review, of `cdf2e8d`: see [`149/review-gpt-3/`](./149/review-gpt-3/README.md).
+
+Fourth review, of `9fd306b`: see [`149/review-gpt-4/`](./149/review-gpt-4/README.md).
