@@ -1,7 +1,9 @@
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use crate::apple_intelligence;
 use crate::audio_feedback::{self, play_feedback_sound, SoundType};
-use crate::audio_toolkit::{is_microphone_access_denied, is_no_input_device_error};
+use crate::audio_toolkit::{
+    is_microphone_access_denied, is_no_input_device_error, CapturedAudio, EmptyCapture,
+};
 use crate::managers::audio::AudioRecordingManager;
 use crate::managers::history::HistoryManager;
 use crate::managers::transcription::TranscriptionManager;
@@ -810,6 +812,33 @@ impl ShortcutAction for TranscribeAction {
     }
 }
 
+/// What a recording that kept no samples tells the user: the `recording-error`
+/// type for the main window, and the overlay pill, which stays visible when the
+/// main window is closed. `None` for an accidental tap.
+fn empty_recording_notice(cause: EmptyCapture) -> Option<(&'static str, OverlayError)> {
+    match cause {
+        EmptyCapture::Silence => Some(("no_audio_captured", OverlayError::NoAudioCaptured)),
+        EmptyCapture::NoSpeech => Some(("no_speech_detected", OverlayError::NoSpeechDetected)),
+        EmptyCapture::NoBuffers | EmptyCapture::TooShort => None,
+    }
+}
+
+/// What a dictation tells the user when the engine hears no words in the audio
+/// the VAD kept. On a real microphone, a click, the start sound or room noise
+/// can pass the VAD, so the capture is not empty, yet nothing is pasted. The
+/// user is told the same as for a capture the VAD emptied; a text the
+/// post-processing step dropped stays silent, as does an accidental tap.
+fn empty_transcription_notice(
+    transcription: &str,
+    cause: EmptyCapture,
+) -> Option<(&'static str, OverlayError)> {
+    if transcription.trim().is_empty() {
+        empty_recording_notice(cause)
+    } else {
+        None
+    }
+}
+
 /// Shared async transcription pipeline spawned by both `TranscribeAction::stop`
 /// and `SmartModeAction::stop`.
 ///
@@ -878,16 +907,35 @@ fn spawn_transcription_task(
             return;
         }
 
-        if let Some(Ok(samples)) = stopped {
+        if let Some(Ok(CapturedAudio { samples, stats })) = stopped {
             debug!(
-                "Recording stopped and samples retrieved in {:?}, sample count: {}",
+                "Recording stopped and samples retrieved in {:?}, sample count: {}, {}",
                 stop_recording_time.elapsed(),
-                samples.len()
+                samples.len(),
+                stats
             );
 
             if samples.is_empty() {
-                debug!("Recording produced no audio samples; skipping persistence");
-                utils::hide_recording_overlay(&ah);
+                let cause = stats.empty_cause();
+                match empty_recording_notice(cause) {
+                    Some((error_type, overlay_error)) => {
+                        warn!("Recording produced no audio samples ({cause:?}: {stats}); skipping persistence");
+                        let _ = ah.emit(
+                            "recording-error",
+                            RecordingErrorEvent {
+                                error_type: error_type.to_string(),
+                                detail: None,
+                            },
+                        );
+                        flash_error_overlay(&ah, overlay_error);
+                    }
+                    None => {
+                        debug!(
+                            "Recording produced no audio samples ({cause:?}); skipping persistence"
+                        );
+                        utils::hide_recording_overlay(&ah);
+                    }
+                }
                 change_tray_icon(&ah, TrayIconState::Idle);
             } else {
                 // Save WAV concurrently with transcription
@@ -941,6 +989,8 @@ fn spawn_transcription_task(
                             transcription_time.elapsed(),
                             transcription.chars().count()
                         );
+                        let empty_notice =
+                            empty_transcription_notice(&transcription, stats.empty_cause());
 
                         if post_process {
                             show_processing_overlay(&ah);
@@ -980,7 +1030,23 @@ fn spawn_transcription_task(
                         }
 
                         if processed.final_text.is_empty() {
-                            utils::hide_recording_overlay(&ah);
+                            match empty_notice {
+                                Some((error_type, overlay_error)) => {
+                                    warn!(
+                                        "Transcription heard no words ({:?}: {stats}); nothing to paste",
+                                        stats.empty_cause()
+                                    );
+                                    let _ = ah.emit(
+                                        "recording-error",
+                                        RecordingErrorEvent {
+                                            error_type: error_type.to_string(),
+                                            detail: None,
+                                        },
+                                    );
+                                    flash_error_overlay(&ah, overlay_error);
+                                }
+                                None => utils::hide_recording_overlay(&ah),
+                            }
                             change_tray_icon(&ah, TrayIconState::Idle);
                         } else {
                             let ah_clone = ah.clone();
@@ -1312,5 +1378,58 @@ mod actions_tests {
             prompt.contains("${output}"),
             "Prompt must contain the ${{output}} placeholder for the legacy path"
         );
+    }
+
+    #[test]
+    fn silent_recording_tells_the_user_no_audio_was_captured() {
+        assert_eq!(
+            empty_recording_notice(EmptyCapture::Silence),
+            Some(("no_audio_captured", OverlayError::NoAudioCaptured))
+        );
+    }
+
+    #[test]
+    fn recording_without_speech_says_so() {
+        assert_eq!(
+            empty_recording_notice(EmptyCapture::NoSpeech),
+            Some(("no_speech_detected", OverlayError::NoSpeechDetected))
+        );
+    }
+
+    // #112 on macOS: noise or a click passed the VAD, the engine heard no
+    // words, and the pill vanished without a message.
+    #[test]
+    fn transcription_without_words_says_no_speech_was_detected() {
+        assert_eq!(
+            empty_transcription_notice("", EmptyCapture::NoSpeech),
+            Some(("no_speech_detected", OverlayError::NoSpeechDetected))
+        );
+        assert_eq!(
+            empty_transcription_notice("  ", EmptyCapture::NoSpeech),
+            Some(("no_speech_detected", OverlayError::NoSpeechDetected))
+        );
+    }
+
+    #[test]
+    fn transcription_without_words_on_a_silent_microphone_says_no_audio() {
+        assert_eq!(
+            empty_transcription_notice("", EmptyCapture::Silence),
+            Some(("no_audio_captured", OverlayError::NoAudioCaptured))
+        );
+    }
+
+    #[test]
+    fn transcription_with_words_or_after_a_tap_stays_silent() {
+        assert_eq!(
+            empty_transcription_notice("Bonjour", EmptyCapture::NoSpeech),
+            None
+        );
+        assert_eq!(empty_transcription_notice("", EmptyCapture::TooShort), None);
+    }
+
+    #[test]
+    fn accidental_taps_stay_silent() {
+        assert_eq!(empty_recording_notice(EmptyCapture::NoBuffers), None);
+        assert_eq!(empty_recording_notice(EmptyCapture::TooShort), None);
     }
 }
