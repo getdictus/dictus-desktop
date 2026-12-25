@@ -1,0 +1,36 @@
+A registered                       13:03:12.028  Ready 0x00041303
+A finished                         13:03:13.861  Ready 0x00000000
+B1 replaced, before start          13:03:14.797  Ready 0x00000000
+B1 right after start               13:03:15.610  Running 0x00041301
+B1 +100ms                          13:03:16.471  Running 0x00041301
+B1 +200ms                          13:03:17.221  Running 0x00041301
+B1 +300ms                          13:03:18.158  Running 0x00041301
+B1 +400ms                          13:03:19.176  Running 0x00041301
+B1 +500ms                          13:03:20.185  Running 0x00041301
+B1 +600ms                          13:03:21.144  Running 0x00041301
+B1 +700ms                          13:03:22.024  Running 0x00041301
+B1 +800ms                          13:03:22.774  Running 0x00041301
+A again finished                   13:03:25.507  Ready 0x00000000
+B2 replaced, before start          13:03:26.165  Ready 0x00000000
+B2 right after start               13:03:26.877  Running 0x00041301
+B2 +100ms                          13:03:27.594  Running 0x00041301
+B2 +200ms                          13:03:28.366  Running 0x00041301
+B2 +300ms                          13:03:29.131  Running 0x00041301
+B2 +400ms                          13:03:29.895  Running 0x00041301
+B2 +500ms                          13:03:30.610  Running 0x00041301
+B2 +600ms                          13:03:31.315  Running 0x00041301
+B2 +700ms                          13:03:32.053  Running 0x00041301
+B2 +800ms                          13:03:32.773  Running 0x00041301
+A again finished                   13:03:35.476  Ready 0x00000000
+B3 replaced, before start          13:03:36.261  Ready 0x00000000
+B3 right after start               13:03:37.044  Running 0x00041301
+B3 +100ms                          13:03:37.890  Running 0x00041301
+B3 +200ms                          13:03:38.676  Running 0x00041301
+B3 +300ms                          13:03:39.438  Running 0x00041301
+B3 +400ms                          13:03:40.245  Running 0x00041301
+B3 +500ms                          13:03:41.080  Running 0x00041301
+B3 +600ms                          13:03:41.926  Running 0x00041301
+B3 +700ms                          13:03:42.704  Running 0x00041301
+B3 +800ms                          13:03:43.549  Running 0x00041301
+B3 end                             13:04:06.141  Ready 0x00000000
+left: 0
