@@ -1,0 +1,47 @@
+# Démarrage par open
+[2026-12-25][17:32:13][dictus_app_lib::managers::transcription][DEBUG] Idle watcher thread started
+[2026-12-25][17:32:13][dictus_app_lib::managers::history][DEBUG] Created recordings directory: "~/.t3/scratch/157-essai/home/Library/Application Support/com.dictus.desktop/recordings"
+[2026-12-25][17:32:13][dictus_app_lib::managers::history][INFO] Initializing database at "~/.t3/scratch/157-essai/home/Library/Application Support/com.dictus.desktop/history.db"
+[2026-12-25][17:32:13][dictus_app_lib::managers::history][DEBUG] Database version before migration: 0
+[2026-12-25][17:32:13][dictus_app_lib::managers::history][INFO] Database migrated from version 0 to 7
+[2026-12-25][17:32:13][dictus_app_lib::managers::transcription][INFO] Whisper accelerator set to: auto, gpu_device: auto
+[2026-12-25][17:32:13][dictus_app_lib::managers::transcription][INFO] ORT accelerator set to: auto
+[2026-12-25][17:32:13][dictus_app_lib::signal_handle][DEBUG] Signal handlers registered (SIGUSR1, SIGUSR2)
+[2026-12-25][17:32:13][dictus_app_lib::managers::llm][DEBUG] LLM idle watcher thread started
+
+# Dictée, binaire lancé du shell (heures UTC)
+[2026-12-25][17:37:23][dictus_app_lib::actions][DEBUG] TranscribeAction::start called for binding: transcribe
+[2026-12-25][17:37:23][dictus_app_lib::managers::transcription][DEBUG] Starting to load model: moonshine-base
+[2026-12-25][17:37:24][transcribe_rs::onnx::moonshine::model][INFO] Loading Moonshine encoder from "~/.t3/scratch/157-essai/home/Library/Application Support/com.dictus.desktop/models/moonshine-base/encoder_model.onnx"...
+[2026-12-25][17:37:24][dictus_app_lib::audio_feedback][WARN] Feedback output not open after 300 ms
+[2026-12-25][17:37:24][dictus_app_lib::actions][DEBUG] Start feedback after press: overlay shown 808.0 ms, no start sound (output ready: false, 786.4 ms)
+[2026-12-25][17:37:30][transcribe_rs::onnx::moonshine::model][INFO] Loading Moonshine decoder from "~/.t3/scratch/157-essai/home/Library/Application Support/com.dictus.desktop/models/moonshine-base/decoder_model_merged.onnx"...
+[2026-12-25][17:37:31][dictus_app_lib::audio_feedback][INFO] Feedback output open on Haut-parleurs MacBook Pro in 7264.3 ms
+[2026-12-25][17:37:32][dictus_app_lib::audio_toolkit::audio::recorder][INFO] Using device: Ok("Micro MacBook Pro")
+Sample rate: 44100
+Channels: 1
+Format: F32
+[2026-12-25][17:37:32][dictus_app_lib::managers::audio][INFO] Microphone stream initialized in 8.133974708s
+[2026-12-25][17:37:32][dictus_app_lib::managers::audio][DEBUG] Recording started for binding transcribe
+[2026-12-25][17:37:32][dictus_app_lib::actions][DEBUG] Recording started in 8.134346s
+[2026-12-25][17:37:32][dictus_app_lib::actions][DEBUG] TranscribeAction::start completed in 8.4945605s
+[2026-12-25][17:37:32][dictus_app_lib::managers::transcription][DEBUG] Successfully loaded transcription model: moonshine-base (took 9089ms)
+[2026-12-25][17:37:47][dictus_app_lib::actions][DEBUG] TranscribeAction::stop called for binding: transcribe
+[2026-12-25][17:37:47][dictus_app_lib::actions][DEBUG] TranscribeAction::stop completed in 21.5095ms
+[2026-12-25][17:37:47][dictus_app_lib::actions][DEBUG] Starting async transcription task for binding: transcribe
+[2026-12-25][17:37:47][dictus_app_lib::managers::audio][DEBUG] Microphone stream stopped
+[2026-12-25][17:37:47][dictus_app_lib::actions][DEBUG] Recording stopped and samples retrieved in 137.848167ms, sample count: 92160
+[2026-12-25][17:37:47][dictus_app_lib::managers::transcription][DEBUG] Audio vector length: 92160
+[2026-12-25][17:37:47][transcribe_rs::onnx::moonshine::model][DEBUG] Transcribing 92160 samples (5.76s), max_length=35
+[2026-12-25][17:37:47][dictus_app_lib::audio_toolkit::audio::utils][DEBUG] Saved WAV file: "~/.t3/scratch/157-essai/home/Library/Application Support/com.dictus.desktop/recordings/dictus-1798220267.wav"
+[2026-12-25][17:37:48][dictus_app_lib::managers::transcription][INFO] Transcription completed in 938ms
+[2026-12-25][17:37:48][dictus_app_lib::managers::transcription][INFO] Transcription result: 95 chars
+[2026-12-25][17:37:48][dictus_app_lib::actions][DEBUG] Transcription completed in 955.220125ms (95 chars)
+[2026-12-25][17:37:48][dictus_app_lib::actions][DEBUG] selected_language is not Simplified or Traditional Chinese; skipping translation
+[2026-12-25][17:37:48][dictus_app_lib::managers::history][DEBUG] Saved history entry with id 1
+[2026-12-25][17:37:48][dictus_app_lib::clipboard][INFO] Using paste method: CtrlV, delay: 60ms
+[2026-12-25][17:37:48][dictus_app_lib::actions][ERROR] Failed to paste transcription: Enigo state not initialized
+[2026-12-25][17:38:03][dictus_app_lib::audio_feedback][INFO] Feedback output closed
+
+# Base Historique isolée : id | fichier | durée ms | texte
+1|dictus-1798220267.wav|5760|This is a test of the dictus package, the weather is nice today and we are going to the market.
