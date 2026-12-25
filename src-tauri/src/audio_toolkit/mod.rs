@@ -11,6 +11,6 @@ pub use audio::{
     read_wav_samples, save_wav_file, verify_wav_file, AudioFileInfo, AudioRecorder, CpalDeviceInfo,
     DecodeError, InputMask, StopError, SUPPORTED_EXTENSIONS, TARGET_SAMPLE_RATE,
 };
-pub use text::{apply_custom_words, filter_transcription_output};
+pub use text::{apply_custom_words, base_language, filter_transcription_output};
 pub use utils::get_cpal_host;
 pub use vad::{SileroVad, VoiceActivityDetector};
