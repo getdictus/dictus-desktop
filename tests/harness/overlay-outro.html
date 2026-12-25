@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+  <head>
+    <meta charset="utf-8" />
+    <title>overlay outro harness</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: #808080;
+      }
+    </style>
+    <script>
+      window.__TAURI_OS_PLUGIN_INTERNALS__ = {
+        platform: "linux",
+        os_type: "linux",
+        family: "unix",
+        arch: "x86_64",
+        version: "",
+        eol: "\n",
+        exe_extension: "",
+      };
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./overlay-outro.tsx"></script>
+  </body>
+</html>

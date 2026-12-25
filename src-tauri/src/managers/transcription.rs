@@ -1,10 +1,11 @@
 use crate::audio_toolkit::constants::WHISPER_SAMPLE_RATE;
-use crate::audio_toolkit::{apply_custom_words, filter_transcription_output, long_audio};
+use crate::audio_toolkit::long_audio;
 use crate::managers::audio::AudioRecordingManager;
 use crate::managers::model::{EngineType, ModelManager};
 use crate::settings::{
     get_settings, AppSettings, ModelUnloadTimeout, OrtAcceleratorSetting, WhisperAcceleratorSetting,
 };
+use crate::transcript_cleanup;
 use anyhow::Result;
 use log::{debug, error, info, warn};
 use serde::Serialize;
@@ -506,6 +507,10 @@ impl TranscriptionManager {
         // Perform transcription with the appropriate engine.
         // We use catch_unwind to prevent engine panics from poisoning the mutex,
         // which would make the app hang indefinitely on subsequent operations.
+        // The loaded model can differ from the selected one right after a switch.
+        let engine_model_id = self
+            .get_current_model()
+            .unwrap_or_else(|| settings.selected_model.clone());
         let result = {
             let mut engine_guard = self.lock_engine();
 
@@ -577,30 +582,18 @@ impl TranscriptionManager {
             }
         };
 
-        // Apply word correction if custom words are configured.
-        // Skip for Whisper models since custom words are already passed as initial_prompt.
-        let is_whisper = self
-            .model_manager
-            .get_model_info(&settings.selected_model)
-            .map(|info| matches!(info.engine_type, EngineType::Whisper))
-            .unwrap_or(false);
-
-        let corrected_result = if !settings.custom_words.is_empty() && !is_whisper {
-            apply_custom_words(
-                &result,
-                &settings.custom_words,
-                settings.word_correction_threshold,
-            )
-        } else {
-            result
+        let engine_model = self.model_manager.get_model_info(&engine_model_id);
+        let engine_run = transcript_cleanup::EngineRun {
+            language: &validated_language,
+            translated: output_is_translated(
+                settings.translate_to_english,
+                engine_model.as_ref().map(|info| info.supports_translation),
+            ),
+            // Whisper gets the custom words as its initial prompt.
+            knows_custom_words: engine_model
+                .is_some_and(|info| matches!(info.engine_type, EngineType::Whisper)),
         };
-
-        // Filter out filler words and hallucinations
-        let filtered_result = filter_transcription_output(
-            &corrected_result,
-            &settings.app_language,
-            &settings.custom_filler_words,
-        );
+        let final_result = transcript_cleanup::clean(&result, &engine_run, &settings);
 
         let et = std::time::Instant::now();
         let translation_note = if settings.translate_to_english {
@@ -612,17 +605,6 @@ impl TranscriptionManager {
             "Transcription completed in {}ms{}",
             (et - st).as_millis(),
             translation_note
-        );
-
-        let final_result = crate::spoken_punctuation::apply(
-            &filtered_result,
-            &validated_language,
-            output_is_translated(
-                settings.translate_to_english,
-                self.model_manager
-                    .get_model_info(&settings.selected_model)
-                    .map(|info| info.supports_translation),
-            ),
         );
 
         if final_result.is_empty() {

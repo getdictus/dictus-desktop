@@ -13,13 +13,17 @@ type OverlayState =
   | "processing"
   | "post-process-unavailable"
   | "transcription-failed"
-  | "microphone-stalled";
+  | "microphone-stalled"
+  | "no-audio-captured"
+  | "no-speech-detected";
 
 // The error states render a static text pill instead of the bars.
 const ERROR_TEXT_KEYS: Partial<Record<OverlayState, string>> = {
   "post-process-unavailable": "overlay.postProcessUnavailable",
   "transcription-failed": "overlay.transcriptionFailed",
   "microphone-stalled": "overlay.microphoneStalled",
+  "no-audio-captured": "errors.noAudioCapturedTitle",
+  "no-speech-detected": "errors.noSpeechDetectedTitle",
 };
 
 // Cancel stays reachable until the text is pasted (#27): while recording, and
@@ -161,6 +165,7 @@ const RecordingOverlay: React.FC = () => {
   const stateRef = useRef<OverlayState>("recording");
   const reducedMotionRef = useRef<boolean>(false);
   const outroStartTimeRef = useRef<number | null>(null);
+  const outroTimeoutRef = useRef<number | undefined>(undefined);
   const outroStartPeakPosRef = useRef<number>(0);
   const outroStartVelocityRef = useRef<number>(0);
   const direction = getLanguageDirection(i18n.language);
@@ -191,6 +196,12 @@ const RecordingOverlay: React.FC = () => {
     const setupEventListeners = async () => {
       const [us, uh, ul] = await Promise.all([
         listen("show-overlay", async (event) => {
+          // A new dictation can start during the outro of the last one: drop
+          // that outro, or its timeout hides the new overlay. Done before the
+          // await, so that a hide arriving meanwhile is not taken for a
+          // duplicate.
+          window.clearTimeout(outroTimeoutRef.current);
+          outroStartTimeRef.current = null;
           await syncLanguageFromSettings();
           const overlayState = event.payload as OverlayState;
           setState(overlayState);
@@ -248,7 +259,7 @@ const RecordingOverlay: React.FC = () => {
             outroStartPeakPosRef.current = currentPeakPos;
             outroStartVelocityRef.current = outroStartVelocity;
             outroStartTimeRef.current = performance.now();
-            window.setTimeout(() => {
+            outroTimeoutRef.current = window.setTimeout(() => {
               outroStartTimeRef.current = null;
               setIsVisible(false);
             }, OUTRO_TOTAL_MS);
@@ -278,6 +289,7 @@ const RecordingOverlay: React.FC = () => {
 
     return () => {
       cancelled = true;
+      window.clearTimeout(outroTimeoutRef.current);
       unlistenShow?.();
       unlistenHide?.();
       unlistenLevel?.();
@@ -375,8 +387,11 @@ const RecordingOverlay: React.FC = () => {
   const errorTextKey = ERROR_TEXT_KEYS[state];
 
   return (
-    <div dir={direction} style={{ display: "flex", alignItems: "center" }}>
-      <div className={`recording-overlay ${isVisible ? "fade-in" : ""}`}>
+    <div
+      dir={direction}
+      className={`overlay-shell ${isVisible ? "fade-in" : ""}`}
+    >
+      <div className="recording-overlay">
         <div className="overlay-middle">
           {(state === "recording" ||
             state === "transcribing" ||

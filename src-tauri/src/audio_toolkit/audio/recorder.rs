@@ -74,8 +74,110 @@ impl std::error::Error for StopError {}
 
 enum Cmd {
     Start,
-    Stop(mpsc::Sender<Result<Vec<f32>, StopError>>),
+    Stop(mpsc::Sender<Result<CapturedAudio, StopError>>),
     Shutdown,
+}
+
+/// Below this peak (about -80 dBFS) a capture is digital silence, as a muted
+/// or disconnected input delivers.
+const SILENCE_PEAK: f32 = 1.0e-4;
+
+/// Recordings shorter than this that held no speech are treated as accidental
+/// taps, silent or not.
+const MIN_NO_SPEECH_MS: u64 = 1000;
+
+/// What the input stream delivered between Start and Stop, before and after the VAD.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct CaptureStats {
+    sample_rate: u32,
+    raw_chunks: u64,
+    raw_samples: u64,
+    peak: f32,
+    sum_squares: f64,
+    speech_frames: u64,
+    noise_frames: u64,
+}
+
+/// Why a recording kept no samples.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmptyCapture {
+    /// Stopped before the device delivered a buffer: an instant tap.
+    NoBuffers,
+    /// The device delivered buffers of (near) zeros: muted or blocked microphone.
+    Silence,
+    /// The device delivered sound, but the VAD found no speech in it.
+    NoSpeech,
+    /// Under [`MIN_NO_SPEECH_MS`] with no speech, sound or silence: an accidental tap.
+    TooShort,
+}
+
+impl CaptureStats {
+    fn new(sample_rate: u32) -> Self {
+        Self {
+            sample_rate,
+            ..Self::default()
+        }
+    }
+
+    fn add_raw(&mut self, raw: &[f32]) {
+        self.raw_chunks += 1;
+        self.raw_samples += raw.len() as u64;
+        for &s in raw {
+            self.peak = self.peak.max(s.abs());
+            self.sum_squares += f64::from(s) * f64::from(s);
+        }
+    }
+
+    pub fn rms(&self) -> f32 {
+        if self.raw_samples == 0 {
+            0.0
+        } else {
+            (self.sum_squares / self.raw_samples as f64).sqrt() as f32
+        }
+    }
+
+    pub fn duration_ms(&self) -> u64 {
+        if self.sample_rate == 0 {
+            0
+        } else {
+            self.raw_samples * 1000 / u64::from(self.sample_rate)
+        }
+    }
+
+    /// Classifies a recording that kept no samples.
+    pub fn empty_cause(&self) -> EmptyCapture {
+        if self.raw_samples == 0 {
+            EmptyCapture::NoBuffers
+        } else if self.duration_ms() < MIN_NO_SPEECH_MS {
+            EmptyCapture::TooShort
+        } else if self.peak < SILENCE_PEAK {
+            EmptyCapture::Silence
+        } else {
+            EmptyCapture::NoSpeech
+        }
+    }
+}
+
+impl std::fmt::Display for CaptureStats {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "raw_chunks={} raw_ms={} peak={:.6} rms={:.6} speech_frames={} noise_frames={}",
+            self.raw_chunks,
+            self.duration_ms(),
+            self.peak,
+            self.rms(),
+            self.speech_frames,
+            self.noise_frames
+        )
+    }
+}
+
+/// The samples a recording kept after the VAD, and what the device delivered.
+#[derive(Debug, Default, PartialEq)]
+pub struct CapturedAudio {
+    pub samples: Vec<f32>,
+    pub stats: CaptureStats,
 }
 
 /// Silences microphone input until a deadline, so a sound the app plays while
@@ -293,14 +395,14 @@ impl AudioRecorder {
         Ok(())
     }
 
-    /// Stops recording and returns the samples. Never blocks longer than
+    /// Stops recording and returns the samples with what the device delivered. Never blocks longer than
     /// `STOP_REPLY_TIMEOUT`: on any error the stream should be closed and
     /// reopened before the next recording.
-    pub fn stop(&self) -> Result<Vec<f32>, StopError> {
+    pub fn stop(&self) -> Result<CapturedAudio, StopError> {
         self.stop_within(STOP_REPLY_TIMEOUT)
     }
 
-    fn stop_within(&self, timeout: Duration) -> Result<Vec<f32>, StopError> {
+    fn stop_within(&self, timeout: Duration) -> Result<CapturedAudio, StopError> {
         let (resp_tx, resp_rx) = mpsc::channel();
         let tx = self.cmd_tx.as_ref().ok_or(StopError::Closed)?;
         tx.send(Cmd::Stop(resp_tx)).map_err(|_| StopError::Closed)?;
@@ -480,6 +582,7 @@ fn run_consumer(
     );
 
     let mut processed_samples = Vec::<f32>::new();
+    let mut stats = CaptureStats::new(in_sample_rate);
     let mut recording = false;
 
     // ---------- spectrum visualisation setup ---------------------------- //
@@ -498,6 +601,7 @@ fn run_consumer(
         recording: bool,
         vad: &Option<Arc<Mutex<Box<dyn vad::VoiceActivityDetector>>>>,
         out_buf: &mut Vec<f32>,
+        stats: &mut CaptureStats,
     ) {
         if !recording {
             return;
@@ -506,10 +610,14 @@ fn run_consumer(
         if let Some(vad_arc) = vad {
             let mut det = vad_arc.lock().unwrap();
             match det.push_frame(samples).unwrap_or(VadFrame::Speech(samples)) {
-                VadFrame::Speech(buf) => out_buf.extend_from_slice(buf),
-                VadFrame::Noise => {}
+                VadFrame::Speech(buf) => {
+                    stats.speech_frames += 1;
+                    out_buf.extend_from_slice(buf)
+                }
+                VadFrame::Noise => stats.noise_frames += 1,
             }
         } else {
+            stats.speech_frames += 1;
             out_buf.extend_from_slice(samples);
         }
     }
@@ -529,8 +637,11 @@ fn run_consumer(
                 }
 
                 // ---------- existing pipeline ---------------------------- //
+                if recording {
+                    stats.add_raw(&raw);
+                }
                 frame_resampler.push(&raw, &mut |frame: &[f32]| {
-                    handle_frame(frame, recording, &vad, &mut processed_samples)
+                    handle_frame(frame, recording, &vad, &mut processed_samples, &mut stats)
                 });
             }
             Ok(AudioChunk::EndOfStream) | Err(RecvTimeoutError::Timeout) => {}
@@ -554,6 +665,7 @@ fn run_consumer(
                 Cmd::Start => {
                     stop_flag.store(false, Ordering::Relaxed);
                     processed_samples.clear();
+                    stats = CaptureStats::new(in_sample_rate);
                     recording = true;
                     visualizer.reset();
                     if let Some(v) = &vad {
@@ -573,8 +685,15 @@ fn run_consumer(
                         match sample_rx.recv_timeout(STALL_TIMEOUT) {
                             Ok(AudioChunk::Samples(mut remaining)) => {
                                 input_mask.apply(&mut remaining, Instant::now());
+                                stats.add_raw(&remaining);
                                 frame_resampler.push(&remaining, &mut |frame: &[f32]| {
-                                    handle_frame(frame, true, &vad, &mut processed_samples)
+                                    handle_frame(
+                                        frame,
+                                        true,
+                                        &vad,
+                                        &mut processed_samples,
+                                        &mut stats,
+                                    )
                                 });
                             }
                             Ok(AudioChunk::EndOfStream) => break,
@@ -599,10 +718,13 @@ fn run_consumer(
                     }
 
                     frame_resampler.finish(&mut |frame: &[f32]| {
-                        handle_frame(frame, true, &vad, &mut processed_samples)
+                        handle_frame(frame, true, &vad, &mut processed_samples, &mut stats)
                     });
 
-                    let _ = reply_tx.send(Ok(std::mem::take(&mut processed_samples)));
+                    let _ = reply_tx.send(Ok(CapturedAudio {
+                        samples: std::mem::take(&mut processed_samples),
+                        stats: std::mem::take(&mut stats),
+                    }));
 
                     // Resume the audio callback so the consumer loop can continue
                     // receiving chunks (important for always-on microphone mode).
@@ -686,13 +808,14 @@ mod stall_tests {
 
         rec.start().unwrap();
         thread::sleep(Duration::from_millis(300));
-        let samples = rec.stop().expect("a healthy stream stops cleanly");
-        assert!(!samples.is_empty());
+        let captured = rec.stop().expect("a healthy stream stops cleanly");
+        assert!(!captured.samples.is_empty());
+        assert!(captured.stats.duration_ms() > 0, "{}", captured.stats);
 
         // And the stream keeps working for the next recording.
         rec.start().unwrap();
         thread::sleep(Duration::from_millis(100));
-        assert!(!rec.stop().unwrap().is_empty());
+        assert!(!rec.stop().unwrap().samples.is_empty());
         rec.close().unwrap();
     }
 
@@ -725,6 +848,23 @@ mod stall_tests {
         assert!(began.elapsed() < CLOSE_TIMEOUT);
         assert!(rec.worker_handle.is_none() && rec.cmd_tx.is_none());
         assert_eq!(rec.stop(), Err(StopError::Closed));
+        drop(tx);
+    }
+
+    #[test]
+    fn stream_that_stalls_after_zeros_is_a_stall_not_silence() {
+        // A muted microphone that then stops delivering: over a second of zeros
+        // (enough for #8's Silence), then nothing. The stop must report the
+        // stall (#27), never an empty capture the caller would call silence.
+        let (tx, rx) = mpsc::channel();
+        let flag = Arc::new(AtomicBool::new(false));
+        let mut rec = recorder_on(rx, flag);
+        rec.start().unwrap();
+        tx.send(AudioChunk::Samples(vec![0.0; 24_000])).unwrap();
+        thread::sleep(Duration::from_millis(100));
+
+        assert_eq!(rec.stop(), Err(StopError::Stalled));
+        rec.close().unwrap();
         drop(tx);
     }
 
@@ -788,8 +928,62 @@ mod stall_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_microphone_access_denied, is_no_input_device_error, InputMask};
+    use super::{
+        is_microphone_access_denied, is_no_input_device_error, CaptureStats, EmptyCapture,
+        InputMask,
+    };
     use std::time::{Duration, Instant};
+
+    /// `ms` milliseconds at 48 kHz, delivered in 10 ms buffers plus a remainder.
+    fn captured(ms: u64, level: f32) -> CaptureStats {
+        let mut stats = CaptureStats::new(48_000);
+        for _ in 0..ms / 10 {
+            stats.add_raw(&[level; 480]);
+        }
+        let rest = (ms % 10) as usize * 48;
+        if rest > 0 {
+            stats.add_raw(&vec![level; rest]);
+        }
+        stats
+    }
+
+    #[test]
+    fn empty_capture_without_buffers_is_a_tap() {
+        assert_eq!(captured(0, 0.0).empty_cause(), EmptyCapture::NoBuffers);
+    }
+
+    #[test]
+    fn brief_tap_on_a_muted_microphone_stays_silent() {
+        assert_eq!(captured(50, 0.0).empty_cause(), EmptyCapture::TooShort);
+        assert_eq!(captured(999, 0.0).empty_cause(), EmptyCapture::TooShort);
+    }
+
+    #[test]
+    fn held_dictation_on_a_muted_microphone_is_silence() {
+        assert_eq!(captured(1_000, 0.0).empty_cause(), EmptyCapture::Silence);
+        assert_eq!(captured(3_000, 0.0).empty_cause(), EmptyCapture::Silence);
+        assert_eq!(captured(21_000, 0.0).empty_cause(), EmptyCapture::Silence);
+        assert_eq!(captured(3_000, 5.0e-5).empty_cause(), EmptyCapture::Silence);
+    }
+
+    #[test]
+    fn empty_capture_with_sound_is_no_speech_once_long_enough() {
+        assert_eq!(captured(300, 0.01).empty_cause(), EmptyCapture::TooShort);
+        assert_eq!(captured(999, 0.01).empty_cause(), EmptyCapture::TooShort);
+        assert_eq!(captured(1_000, 0.01).empty_cause(), EmptyCapture::NoSpeech);
+        assert_eq!(captured(3_000, 0.01).empty_cause(), EmptyCapture::NoSpeech);
+    }
+
+    #[test]
+    fn capture_stats_measure_level_and_length() {
+        let mut stats = CaptureStats::new(16_000);
+        stats.add_raw(&[0.5, -0.5, 0.5, -0.5]);
+        stats.add_raw(&[0.0; 15_996]);
+        assert_eq!(stats.raw_chunks, 2);
+        assert_eq!(stats.duration_ms(), 1000);
+        assert_eq!(stats.peak, 0.5);
+        assert!((stats.rms() - 0.0079).abs() < 1.0e-4);
+    }
 
     #[test]
     fn input_is_silenced_while_the_start_sound_plays_then_passes_through() {

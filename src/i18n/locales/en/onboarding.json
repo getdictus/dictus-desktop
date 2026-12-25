@@ -1,0 +1,61 @@
+{
+  "progress": "Step {{current}} of {{total}}",
+  "continue": "Continue",
+  "back": "Back",
+  "welcome": {
+    "title": "Dictate anywhere on your computer",
+    "body": "Press a shortcut, speak, and Dictus types what you said. Speech recognition runs on your computer.",
+    "start": "Get started"
+  },
+  "language": {
+    "title": "Which language will you mostly dictate in?",
+    "body": "Dictus picks the right speech model for it. You can change this later in Settings."
+  },
+  "model": {
+    "title": "Your speech model",
+    "body": "Recommended for {{language}}. It works offline once downloaded.",
+    "download": "Download ({{size}})",
+    "useDownloaded": "Use this model",
+    "otherModels": "Other models",
+    "otherModelsHint": "Pick another model instead. Larger models are more accurate but slower."
+  },
+  "permissions": {
+    "title": "While it downloads, let Dictus hear you",
+    "titleNone": "Downloading your model",
+    "noneNeeded": "No permission is needed on this system.",
+    "modelReady": "Model ready",
+    "downloadFailed": "The download did not finish.",
+    "retry": "Try again",
+    "waitingForModel": "You can continue once the model is ready.",
+    "waitingForPermissions": "Allow the permissions above to continue.",
+    "selectFailed": "Dictus could not load this model."
+  },
+  "try": {
+    "title": "Try it",
+    "toggle": "Press {{shortcut}}, say a sentence, then press {{shortcut}} again.",
+    "pushToTalk": "Hold {{shortcut}}, say a sentence, then release it.",
+    "placeholder": "Your words will appear here.",
+    "safeNote": "During this test, Dictus writes only in this box.",
+    "success": "It works.",
+    "skip": "Skip",
+    "error": "The test could not start. Skip it and try dictating from Settings later."
+  },
+  "done": {
+    "title": "You're all set",
+    "body": "Use this shortcut in any app to dictate:",
+    "hint": "You can change it anytime in Settings.",
+    "finish": "Start using Dictus"
+  },
+  "debug": {
+    "flag": {
+      "label": "New onboarding (5 steps)",
+      "description": "Shows the 5-step onboarding on first launch instead of the current one."
+    },
+    "preview": {
+      "label": "Preview the new onboarding",
+      "description": "Opens it now over the settings. A model you already have is not downloaded again.",
+      "open": "Open",
+      "close": "Close preview"
+    }
+  }
+}
