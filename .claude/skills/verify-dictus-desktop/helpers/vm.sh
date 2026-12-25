@@ -23,7 +23,8 @@
 #   vm.sh app '<args>'       as user dictus: run the installed dictus.exe with <args> (e.g.
 #                            --toggle-transcription, handed to the running instance). Ends: APP <args>
 #   vm.sh ps '<powershell>'  run PowerShell in the guest as SYSTEM (vm-exec.py)
-# fetch, fetch-release, serve and install of one session run one at a time (lock vm-cmd.lock in the run dir).
+# fetch, fetch-release, serve and install of one session never overlap: one started while another runs
+# is refused (lock vm-cmd.lock in the run dir).
 # Screenshot: shot.sh <name> (virsh screenshot of the whole VM screen). Teardown: cleanup.sh
 # (destroy + revert to clean-no-vcredist, stop the HTTP server, delete the installers, release the run lock).
 # The VM takes the same run lock as tier 1 (DICTUS_RUN_LOCK), never the shared build lock.
@@ -57,12 +58,11 @@ task_state() {
 }
 
 # One fetch, fetch-release, serve or install at a time per session, so that none changes the installer
-# under another. Held on fd 9 until the command ends, by its child processes too. Neither the run lock
-# nor the build lock.
+# under another. No wait by default: a waiting command could resume after cleanup.sh. Held on fd 9
+# until the command ends, by its child processes too. Neither the run lock nor the build lock.
 lock_session() {
-  local wait_s="${DICTUS_CMD_LOCK_WAIT_S:-600}"
   exec 9> "$1/vm-cmd.lock"
-  flock -w "$wait_s" 9 || die "another vm.sh command of this session still runs after ${wait_s}s: wait for it to end, then retry"
+  flock -w "${DICTUS_CMD_LOCK_WAIT_S:-0}" 9 || die "another vm.sh command of this session is still running: wait for it to end, then retry"
 }
 
 # Stop the HTTP server of this run, and only it: checked by pid and start time.
