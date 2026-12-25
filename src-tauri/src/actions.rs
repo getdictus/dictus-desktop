@@ -287,7 +287,7 @@ fn paste_then_end_sound(
         return EndSound::None;
     }
     if wait_unmuted(Duration::ZERO) {
-        return if play() {
+        return if is_current() && play() {
             EndSound::Queued
         } else {
             EndSound::None
