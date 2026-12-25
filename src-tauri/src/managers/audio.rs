@@ -14,8 +14,8 @@ use tauri::Manager;
 
 const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// How long a paste waits for a slow unmute, for its end sound to be heard.
-const UNMUTE_MAX_WAIT: Duration = Duration::from_secs(1);
+/// How long the end sound waits for a slow unmute, to be heard.
+pub(crate) const UNMUTE_MAX_WAIT: Duration = Duration::from_secs(1);
 
 fn set_mute(mute: bool) {
     // Expected behavior:
@@ -161,7 +161,7 @@ pub struct MuteSessionConfig {
 #[derive(Clone)]
 pub struct AudioRecordingManager {
     lifecycle: Arc<RecordingLifecycle>,
-    mute_queue: MuteQueue,
+    system_mute: SystemMute,
     mode: Arc<Mutex<MicrophoneMode>>,
     app_handle: tauri::AppHandle,
 
@@ -184,7 +184,7 @@ impl AudioRecordingManager {
 
         let manager = Self {
             lifecycle: Arc::new(RecordingLifecycle::new()),
-            mute_queue: MuteQueue::new(apply_system_mute),
+            system_mute: SystemMute::new(apply_system_mute),
             mode: Arc::new(Mutex::new(mode.clone())),
             app_handle: app.clone(),
 
@@ -253,7 +253,7 @@ impl AudioRecordingManager {
     /// `session_id` is still active and its microphone stream is already open.
     pub fn finish_start_sound_for_mute(&self, session_id: u64) {
         self.lifecycle
-            .finish_start_sound(session_id, |m| self.mute_queue.push(m));
+            .finish_start_sound(session_id, |m| self.system_mute.set(m));
     }
 
     /// Discards microphone input for `duration` from now: the app is playing a
@@ -264,15 +264,11 @@ impl AudioRecordingManager {
 
     /// Ends any active mute session and removes mute if it was applied.
     pub fn remove_mute(&self) {
-        self.lifecycle.remove_mute(|m| self.mute_queue.push(m));
+        self.lifecycle.remove_mute(|m| self.system_mute.set(m));
     }
 
-    /// Call before the end sound, so that it is heard: waits until the unmute of
-    /// [`remove_mute`](Self::remove_mute) has run. Bounded, the command can hang.
-    pub fn wait_unmuted(&self) {
-        if !self.mute_queue.wait_applied(UNMUTE_MAX_WAIT) {
-            warn!("System audio still not unmuted after {UNMUTE_MAX_WAIT:?}");
-        }
+    pub(crate) fn system_mute(&self) -> &SystemMute {
+        &self.system_mute
     }
 
     pub fn preload_vad(&self) -> Result<(), anyhow::Error> {
@@ -352,7 +348,7 @@ impl AudioRecordingManager {
         }
 
         self.lifecycle
-            .clear_mute_for_stream_close(|m| self.mute_queue.push(m));
+            .clear_mute_for_stream_close(|m| self.system_mute.set(m));
 
         if let Some(rec) = self.recorder.lock().unwrap().as_mut() {
             // If still recording, stop first.
@@ -397,7 +393,7 @@ impl AudioRecordingManager {
         binding_id: &str,
         mute: MuteSessionConfig,
     ) -> Result<(), String> {
-        let on_mute = |m| self.mute_queue.push(m);
+        let on_mute = |m| self.system_mute.set(m);
         self.lifecycle.try_start(binding_id, mute, on_mute, || {
             // Ensure the microphone is open: always the case in on-demand mode,
             // and in always-on mode after a stalled stream was discarded. A
@@ -505,7 +501,7 @@ impl AudioRecordingManager {
 
     /// Cancel any ongoing recording without returning audio samples
     pub fn cancel_recording(&self) {
-        let on_mute = |m| self.mute_queue.push(m);
+        let on_mute = |m| self.system_mute.set(m);
         self.lifecycle.cancel(on_mute, || {
             let _ = self.stop_recorder(); // Discard the samples
 
@@ -533,12 +529,12 @@ enum MuteCommand {
 /// on their own thread: they can be slow or hang, and neither the coordinator
 /// nor a lock may wait for them (a cancel has to close the microphone).
 #[derive(Clone)]
-struct MuteQueue {
+pub(crate) struct SystemMute {
     tx: Sender<MuteCommand>,
 }
 
-impl MuteQueue {
-    fn new(run: impl Fn(bool) + Send + 'static) -> Self {
+impl SystemMute {
+    pub(crate) fn new(run: impl Fn(bool) + Send + 'static) -> Self {
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             for command in rx {
@@ -553,14 +549,14 @@ impl MuteQueue {
         Self { tx }
     }
 
-    fn push(&self, mute: bool) {
+    pub(crate) fn set(&self, mute: bool) {
         if self.tx.send(MuteCommand::Mute(mute)).is_err() {
             error!("The system mute thread is not running");
         }
     }
 
     /// Waits until the commands pushed so far have run, at most `max`.
-    fn wait_applied(&self, max: Duration) -> bool {
+    pub(crate) fn wait_unmuted(&self, max: Duration) -> bool {
         let (done, applied) = mpsc::channel();
         self.tx.send(MuteCommand::Applied(done)).is_ok() && applied.recv_timeout(max).is_ok()
     }
@@ -1087,7 +1083,7 @@ mod mute_tests {
     // in the thread that waited for the start sound. The cancel comes from the
     // coordinator and must still stop the capture.
     fn cancel_behind_a_stuck_mute_command(wait_for_sound: bool) {
-        use super::{MuteQueue, MuteSessionConfig, RecordingLifecycle};
+        use super::{MuteSessionConfig, RecordingLifecycle, SystemMute};
         use std::sync::{mpsc, Arc, Mutex};
         use std::time::Duration;
 
@@ -1096,7 +1092,7 @@ mod mute_tests {
         let blocked = Mutex::new(blocked);
         let (done_tx, done) = mpsc::channel();
         let (entered_tx, done_tx) = (Mutex::new(entered_tx), Mutex::new(done_tx));
-        let queue = MuteQueue::new(move |m| {
+        let queue = SystemMute::new(move |m| {
             if m {
                 entered_tx.lock().unwrap().send(()).unwrap();
                 blocked.lock().unwrap().recv().unwrap();
@@ -1116,18 +1112,18 @@ mod mute_tests {
             let (lifecycle, queue) = (Arc::clone(&lifecycle), queue.clone());
             std::thread::spawn(move || {
                 lifecycle
-                    .try_start("transcribe", mute, |m| queue.push(m), || Ok(()))
+                    .try_start("transcribe", mute, |m| queue.set(m), || Ok(()))
                     .unwrap();
                 started_tx.send(()).unwrap();
                 resume.recv().unwrap();
-                lifecycle.cancel(|m| queue.push(m), || stopped_tx.send(()).unwrap());
+                lifecycle.cancel(|m| queue.set(m), || stopped_tx.send(()).unwrap());
             })
         };
         let sound = wait_for_sound.then(|| {
             started.recv().unwrap();
             let (lifecycle, queue) = (Arc::clone(&lifecycle), queue.clone());
             std::thread::spawn(move || {
-                lifecycle.finish_start_sound(1, |m| queue.push(m));
+                lifecycle.finish_start_sound(1, |m| queue.set(m));
             })
         });
         entered.recv().unwrap();
@@ -1157,7 +1153,7 @@ mod mute_tests {
     // The end sound waits for the unmute, but never for a stuck command.
     #[test]
     fn end_sound_waits_for_the_unmute_unless_it_is_stuck() {
-        use super::MuteQueue;
+        use super::SystemMute;
         use std::sync::{mpsc, Arc, Mutex};
         use std::time::Duration;
 
@@ -1165,17 +1161,92 @@ mod mute_tests {
         let (unblock, blocked) = mpsc::channel::<()>();
         let queue = {
             let ran = Arc::clone(&ran);
-            MuteQueue::new(move |m| {
+            SystemMute::new(move |m| {
                 blocked.recv().unwrap();
                 ran.lock().unwrap().push(m);
             })
         };
-        queue.push(true);
-        queue.push(false);
-        assert!(!queue.wait_applied(Duration::ZERO), "both are stuck");
+        queue.set(true);
+        queue.set(false);
+        assert!(!queue.wait_unmuted(Duration::ZERO), "both are stuck");
         unblock.send(()).unwrap();
         unblock.send(()).unwrap();
-        assert!(queue.wait_applied(Duration::from_secs(5)));
+        assert!(queue.wait_unmuted(Duration::from_secs(5)));
         assert_eq!(*ran.lock().unwrap(), [true, false]);
+    }
+
+    /// A backend that logs each command, then waits for `go_on` to be used.
+    fn held_backend() -> (
+        super::SystemMute,
+        std::sync::mpsc::Receiver<bool>,
+        std::sync::mpsc::Sender<()>,
+    ) {
+        let (began_tx, began) = std::sync::mpsc::channel();
+        let (go_on, held) = std::sync::mpsc::channel::<()>();
+        let mute = super::SystemMute::new(move |m| {
+            let _ = began_tx.send(m);
+            let _ = held.recv();
+        });
+        (mute, began, go_on)
+    }
+
+    fn session(session_id: u64) -> super::MuteSessionConfig {
+        super::MuteSessionConfig {
+            session_id,
+            mute_enabled: true,
+            wait_for_sound: true,
+        }
+    }
+
+    // #143 review: B asks for its mute while the unmute of A is stuck, then B is
+    // cancelled and C starts. B's mute must not run during C.
+    #[test]
+    fn mute_of_an_ended_dictation_never_runs_in_the_next_one() {
+        let (mute, began, go_on) = held_backend();
+        let set = |m| mute.set(m);
+        let lifecycle = super::RecordingLifecycle::new();
+        let start = |id| {
+            lifecycle
+                .try_start("transcribe", session(id), set, || Ok(()))
+                .unwrap()
+        };
+        start(1);
+        lifecycle.finish_start_sound(1, set);
+        assert!(began.recv().unwrap());
+        go_on.send(()).unwrap();
+        lifecycle.cancel(set, || {});
+        assert!(!began.recv().unwrap(), "the unmute of A, now stuck");
+
+        start(2);
+        lifecycle.finish_start_sound(2, set);
+        lifecycle.cancel(set, || {});
+        start(3);
+        drop(go_on);
+        assert!(mute.wait_unmuted(std::time::Duration::from_secs(5)));
+        assert_eq!(began.try_iter().collect::<Vec<_>>(), [] as [bool; 0]);
+
+        lifecycle.finish_start_sound(3, set);
+        assert!(began.recv().unwrap(), "C still mutes");
+    }
+
+    // The same, but the mute of B is already running: it is undone.
+    #[test]
+    fn mute_running_when_its_dictation_ends_is_undone() {
+        let (mute, began, go_on) = held_backend();
+        let set = |m| mute.set(m);
+        let lifecycle = super::RecordingLifecycle::new();
+        lifecycle
+            .try_start("transcribe", session(2), set, || Ok(()))
+            .unwrap();
+        lifecycle.finish_start_sound(2, set);
+        assert!(began.recv().unwrap(), "the mute of B, now stuck");
+        lifecycle.cancel(set, || {});
+        lifecycle
+            .try_start("transcribe", session(3), set, || Ok(()))
+            .unwrap();
+        assert!(!mute.wait_unmuted(std::time::Duration::ZERO));
+        drop(go_on);
+        assert!(mute.wait_unmuted(std::time::Duration::from_secs(5)));
+        assert_eq!(began.try_iter().collect::<Vec<_>>(), [false]);
     }
 }

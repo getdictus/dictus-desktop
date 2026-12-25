@@ -7,6 +7,7 @@ pub mod audio_toolkit;
 pub mod cli;
 mod clipboard;
 mod commands;
+mod exit;
 mod file_transcription;
 mod helpers;
 mod input;

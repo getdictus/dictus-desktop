@@ -4,7 +4,8 @@ use crate::audio_feedback::{self, play_feedback_sound, SoundType};
 use crate::audio_toolkit::{
     is_microphone_access_denied, is_no_input_device_error, CapturedAudio, EmptyCapture,
 };
-use crate::managers::audio::{AudioRecordingManager, MuteSessionConfig};
+use crate::exit::{PendingSave, PENDING_SAVES};
+use crate::managers::audio::{AudioRecordingManager, MuteSessionConfig, UNMUTE_MAX_WAIT};
 use crate::managers::history::HistoryManager;
 use crate::managers::transcription::TranscriptionManager;
 use crate::settings::{get_settings, AppSettings, APPLE_INTELLIGENCE_PROVIDER_ID};
@@ -265,6 +266,29 @@ fn should_queue_end_sound(paste_result: &Result<utils::PasteReport, String>) -> 
     )
 }
 
+enum EndSound {
+    None,
+    Queued,
+    /// Plays from this thread once the system audio is back.
+    Waiting(std::thread::JoinHandle<()>),
+}
+
+/// Pastes, then plays the end sound if text was inserted. `play` returns whether
+/// a sound was queued.
+fn paste_then_end_sound(
+    paste: impl FnOnce() -> Result<utils::PasteReport, String>,
+    wait_unmuted: impl Fn(Duration) -> bool + Send + 'static,
+    _is_current: impl Fn() -> bool + Send + 'static,
+    play: impl FnOnce() -> bool + Send + 'static,
+) -> EndSound {
+    wait_unmuted(UNMUTE_MAX_WAIT);
+    if should_queue_end_sound(&paste()) && play() {
+        EndSound::Queued
+    } else {
+        EndSound::None
+    }
+}
+
 /// Whether the user must be told that the text went nowhere: the paste failed,
 /// or nothing was to be pasted and the clipboard copy failed (#143 review).
 fn should_report_paste_error(paste_result: &Result<utils::PasteReport, String>) -> bool {
@@ -336,7 +360,8 @@ struct PendingHistory {
 }
 
 impl PendingHistory {
-    fn save(self) {
+    /// `_saving` tells a clean exit to wait for this save.
+    fn save(self, _saving: PendingSave<'_>) {
         self.staged_wav.publish_and_insert(|file_name| {
             self.hm.save_entry(
                 file_name,
@@ -1424,11 +1449,12 @@ fn spawn_transcription_task(
                         };
 
                         if processed.final_text.is_empty() {
+                            let saving = PENDING_SAVES.begin();
                             commit_or_discard_with(
                                 &cancel,
                                 pending_history,
                                 |history| {
-                                    history.save();
+                                    history.save(saving);
                                     match empty_notice {
                                         Some((error_type, overlay_error)) => {
                                             warn!(
@@ -1462,6 +1488,7 @@ fn spawn_transcription_task(
                             }
 
                             let ah_for_job = ah.clone();
+                            let system_mute = rm.system_mute().clone();
                             let ah_for_fallback = ah.clone();
                             let paste_time = Instant::now();
                             // When post-processing couldn't run (no model), we still
@@ -1481,12 +1508,6 @@ fn spawn_transcription_task(
                                 ah.run_on_main_thread(job).map_err(|e| format!("{:?}", e))
                             };
 
-                            // Here rather than in the paste job, which runs on the
-                            // main thread on macOS and Windows.
-                            if get_settings(&ah).audio_feedback {
-                                rm.wait_unmuted();
-                            }
-
                             dispatch_paste_or_recover(
                                 pending_paste,
                                 dispatch,
@@ -1501,6 +1522,7 @@ fn spawn_transcription_task(
                                         final_text,
                                         post_process_failed,
                                     } = pending;
+                                    let saving = PENDING_SAVES.begin();
                                     commit_or_discard_with(
                                         &cancel,
                                         history,
@@ -1509,67 +1531,82 @@ fn spawn_transcription_task(
                                             // commit wins (even if paste itself fails, so
                                             // the user never loses their dictated text).
                                             tauri::async_runtime::spawn_blocking(move || {
-                                                history.save();
+                                                history.save(saving);
                                             });
 
-                                            let paste_result =
-                                                utils::paste(final_text, ah_for_job.clone());
-                                            let pasted = match &paste_result {
-                                                Ok(utils::PasteReport {
-                                                    outcome: utils::PasteOutcome::Inserted,
-                                                    follow_up_error,
-                                                }) => {
-                                                    debug!(
-                                                        "Text pasted successfully in {:?}",
-                                                        paste_time.elapsed()
-                                                    );
-                                                    if let Some(err) = follow_up_error {
-                                                        warn!(
+                                            let mut pasted = None;
+                                            let paste = || {
+                                                let paste_result =
+                                                    utils::paste(final_text, ah_for_job.clone());
+                                                pasted = match &paste_result {
+                                                    Ok(utils::PasteReport {
+                                                        outcome: utils::PasteOutcome::Inserted,
+                                                        follow_up_error,
+                                                    }) => {
+                                                        debug!(
+                                                            "Text pasted successfully in {:?}",
+                                                            paste_time.elapsed()
+                                                        );
+                                                        if let Some(err) = follow_up_error {
+                                                            warn!(
                                                             "Post-paste follow-up action failed after text was inserted: {}",
                                                             err
                                                         );
+                                                        }
+                                                        Some(Instant::now())
                                                     }
-                                                    Some(Instant::now())
-                                                }
-                                                Ok(utils::PasteReport {
-                                                    outcome: utils::PasteOutcome::Skipped,
-                                                    follow_up_error,
-                                                }) => {
-                                                    debug!(
+                                                    Ok(utils::PasteReport {
+                                                        outcome: utils::PasteOutcome::Skipped,
+                                                        follow_up_error,
+                                                    }) => {
+                                                        debug!(
                                                         "Paste skipped (PasteMethod::None) in {:?}",
                                                         paste_time.elapsed()
                                                     );
-                                                    if let Some(err) = follow_up_error {
-                                                        warn!(
+                                                        if let Some(err) = follow_up_error {
+                                                            warn!(
                                                             "Post-paste clipboard action failed: {}",
                                                             err
                                                         );
+                                                        }
+                                                        None
                                                     }
-                                                    None
-                                                }
-                                                Err(e) => {
-                                                    error!("Failed to paste transcription: {}", e);
-                                                    None
-                                                }
-                                            };
-                                            if should_report_paste_error(&paste_result) {
-                                                let _ = ah_for_job.emit("paste-error", ());
-                                            }
-                                            // The end sound and the overlay's exit go together:
-                                            // queue the sound only when text was actually
-                                            // inserted (it does not wait), then hide.
-                                            let sound_queued =
-                                                if should_queue_end_sound(&paste_result) {
-                                                    pasted.and_then(|at| {
-                                                        play_feedback_sound(
-                                                            &ah_for_job,
-                                                            SoundType::End,
-                                                        )
-                                                        .map(|_| at.elapsed())
-                                                    })
-                                                } else {
-                                                    None
+                                                    Err(e) => {
+                                                        error!(
+                                                            "Failed to paste transcription: {}",
+                                                            e
+                                                        );
+                                                        None
+                                                    }
                                                 };
+                                                if should_report_paste_error(&paste_result) {
+                                                    let _ = ah_for_job.emit("paste-error", ());
+                                                }
+                                                paste_result
+                                            };
+                                            // The end sound and the overlay's exit go together,
+                                            // unless the system audio is still muted: then only
+                                            // the sound waits.
+                                            let ah_for_sound = ah_for_job.clone();
+                                            let end_sound = paste_then_end_sound(
+                                                paste,
+                                                move |max| system_mute.wait_unmuted(max),
+                                                move || {
+                                                    RECORDING_SESSION.load(Ordering::SeqCst)
+                                                        == session
+                                                },
+                                                move || {
+                                                    play_feedback_sound(
+                                                        &ah_for_sound,
+                                                        SoundType::End,
+                                                    )
+                                                    .is_some()
+                                                },
+                                            );
+                                            let sound_queued = match end_sound {
+                                                EndSound::Queued => pasted.map(|at| at.elapsed()),
+                                                EndSound::Waiting(_) | EndSound::None => None,
+                                            };
                                             if RECORDING_SESSION.load(Ordering::SeqCst) != session {
                                                 return;
                                             }
@@ -1605,11 +1642,12 @@ fn spawn_transcription_task(
                                     let PendingPaste {
                                         cancel, history, ..
                                     } = pending;
+                                    let saving = PENDING_SAVES.begin();
                                     commit_or_discard_with(
                                         &cancel,
                                         history,
                                         |history| {
-                                            history.save();
+                                            history.save(saving);
                                             let _ = ah_for_fallback.emit("paste-error", ());
                                             if RECORDING_SESSION.load(Ordering::SeqCst) == session {
                                                 utils::hide_recording_overlay(&ah_for_fallback);
@@ -1638,6 +1676,7 @@ fn spawn_transcription_task(
                             post_process_prompt: None,
                             sample_count,
                         };
+                        let saving = PENDING_SAVES.begin();
                         commit_or_discard_with(
                             &cancel,
                             pending_history,
@@ -1650,7 +1689,7 @@ fn spawn_transcription_task(
                                 );
                                 // The entry keeps the recording with no text: History shows
                                 // it as failed, with Re-transcribe (e.g. after a model switch).
-                                history.save();
+                                history.save(saving);
                                 let _ = ah.emit("transcription-error", ());
                                 flash_error_overlay(&ah, OverlayError::TranscriptionFailed);
                                 change_tray_icon(&ah, TrayIconState::Idle);
@@ -2074,6 +2113,88 @@ mod actions_tests {
                 );
             }
         }
+    }
+
+    fn paste_report(outcome: utils::PasteOutcome) -> Result<utils::PasteReport, String> {
+        Ok(utils::PasteReport {
+            outcome,
+            follow_up_error: None,
+        })
+    }
+
+    /// Pastes with the unmute held; it comes back during the wait of the end
+    /// sound, along with a new press if `new_session`. Returns what happened.
+    fn paste_while_muted(outcome: utils::PasteOutcome, new_session: bool) -> Vec<&'static str> {
+        let steps = Arc::new(Mutex::new(Vec::new()));
+        let session = Arc::new(AtomicU64::new(1));
+        let log = |step| {
+            let steps = Arc::clone(&steps);
+            move || steps.lock().unwrap().push(step)
+        };
+        let (pasted, waited, played) = (log("paste"), log("wait"), log("end sound"));
+        let current = Arc::clone(&session);
+        let end_sound = paste_then_end_sound(
+            || {
+                pasted();
+                paste_report(outcome)
+            },
+            move |max| {
+                if max.is_zero() {
+                    return false;
+                }
+                waited();
+                if new_session {
+                    session.fetch_add(1, Ordering::SeqCst);
+                }
+                true
+            },
+            move || current.load(Ordering::SeqCst) == 1,
+            move || {
+                played();
+                true
+            },
+        );
+        if let EndSound::Waiting(thread) = end_sound {
+            thread.join().unwrap();
+        }
+        let steps = steps.lock().unwrap().clone();
+        steps
+    }
+
+    // #143 review: only the end sound waits for a slow unmute.
+    #[test]
+    fn paste_does_not_wait_for_the_unmute() {
+        assert_eq!(
+            paste_while_muted(utils::PasteOutcome::Inserted, false),
+            ["paste", "wait", "end sound"]
+        );
+    }
+
+    #[test]
+    fn end_sound_is_dropped_when_a_new_dictation_starts_during_its_wait() {
+        assert_eq!(
+            paste_while_muted(utils::PasteOutcome::Inserted, true),
+            ["paste", "wait"]
+        );
+    }
+
+    #[test]
+    fn nothing_pasted_neither_waits_nor_plays() {
+        assert_eq!(
+            paste_while_muted(utils::PasteOutcome::Skipped, false),
+            ["paste"]
+        );
+    }
+
+    #[test]
+    fn end_sound_plays_at_once_when_nothing_is_muted() {
+        let end_sound = paste_then_end_sound(
+            || paste_report(utils::PasteOutcome::Inserted),
+            |_| true,
+            || true,
+            || true,
+        );
+        assert!(matches!(end_sound, EndSound::Queued));
     }
 
     fn saved_wavs(dir: &std::path::Path) -> Vec<String> {
