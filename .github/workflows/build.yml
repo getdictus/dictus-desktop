@@ -107,6 +107,10 @@ jobs:
         with:
           workspaces: "./src-tauri -> target"
           key: ${{ inputs.platform }}-${{ inputs.target }}
+          # v1: `ort-sys` keeps its downloaded library outside the target directory.
+          # A cache from before the rlib-only library makes Cargo recompile `ort-sys`
+          # without that library, and the build fails. Start from new caches.
+          prefix-key: v1-rust
 
       - name: install dependencies (ubuntu 24.04 x64)
         if: contains(inputs.platform, 'ubuntu-24.04') && !contains(inputs.platform, 'arm')

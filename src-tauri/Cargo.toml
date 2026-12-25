@@ -18,7 +18,10 @@ incremental = true # Compile your binary in smaller steps.
 # to make the lib name unique and wouldn't conflict with the bin name.
 # This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
 name = "dictus_app_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# The Tauri template also lists "staticlib" and "cdylib", for iOS and Android.
+# Dictus is desktop only and links the rlib: those two made every build produce
+# a library that nothing uses.
+crate-type = ["rlib"]
 
 # [[bin]]
 # name = "cli"
