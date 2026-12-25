@@ -1,0 +1,12 @@
+test actions::actions_tests::failed_delivery_is_reported_without_the_end_sound ... ok
+test shortcut::handler::tests::cancel_while_a_received_key_press_is_resolved_keeps_it_from_recording ... ok
+test signal_handle::tests::cancel_before_the_signal_thread_wakes_up_keeps_it_from_recording ... ok
+test signal_handle::tests::cancel_while_a_received_signal_is_resolved_keeps_it_from_recording ... ok
+test transcription_coordinator::press_cancel_tests::cancel_before_the_microphone_opens_stops_the_recording ... ok
+test transcription_coordinator::press_cancel_tests::cancel_resumed_after_a_newer_press_leaves_its_recording_alone ... ok
+test transcription_coordinator::press_cancel_tests::cancel_while_idle_does_not_block_the_next_press ... ok
+test transcription_coordinator::press_cancel_tests::cancel_while_the_press_is_queued_never_opens_the_microphone ... ok
+test transcription_coordinator::press_cancel_tests::cancelled_press_does_not_debounce_the_next_one ... ok
+test transcription_coordinator::press_cancel_tests::press_during_the_cancel_of_a_recording_starts_a_new_one ... ok
+test actions::actions_tests::concurrent_publishes_without_hard_links_never_overwrite ... ok
+test result: ok. 294 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.17s

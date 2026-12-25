@@ -1,0 +1,108 @@
+# First run: tests of f31b42a, behaviour of 824b06a
+running 24 tests
+test actions::actions_tests::failed_delivery_is_reported_without_the_end_sound ... FAILED
+test signal_handle::tests::legacy_post_process_routes_to_active_smart_mode ... ok
+test signal_handle::tests::legacy_post_process_without_active_mode_keeps_legacy_id ... ok
+test signal_handle::tests::plain_transcribe_is_never_rewritten ... ok
+test transcription_coordinator::cancel_tests::cancel_before_blocking_work_never_spawns_it ... ok
+test shortcut::handler::tests::cancel_while_a_received_key_press_is_resolved_keeps_it_from_recording ... FAILED
+test transcription_coordinator::cancel_tests::cancel_before_post_processing_skips_it ... ok
+test signal_handle::tests::cancel_while_a_received_signal_is_resolved_keeps_it_from_recording ... FAILED
+test transcription_coordinator::cancel_tests::cancel_reaches_a_running_pipeline_only ... ok
+test transcription_coordinator::cancel_tests::commit_point_is_mutually_exclusive_with_cancel ... ok
+test transcription_coordinator::cancel_tests::in_flight_lasts_until_every_clone_is_dropped ... ok
+test transcription_coordinator::coordinator_tests::file_job_and_dictation_cannot_hold_the_engine_together ... ok
+test transcription_coordinator::coordinator_tests::is_transcribe_binding_smart_mode_prefix ... ok
+test actions::actions_tests::concurrent_publishes_without_hard_links_never_overwrite ... FAILED
+test transcription_coordinator::cancel_tests::uncancelled_work_completes ... ok
+test transcription_coordinator::coordinator_tests::releasing_a_claim_you_do_not_hold_is_a_no_op ... ok
+test transcription_coordinator::press_cancel_tests::cancel_while_idle_does_not_block_the_next_press ... ok
+test transcription_coordinator::press_cancel_tests::cancel_before_the_microphone_opens_stops_the_recording ... FAILED
+test transcription_coordinator::press_cancel_tests::cancel_while_the_press_is_queued_never_opens_the_microphone ... ok
+test transcription_coordinator::press_cancel_tests::press_during_the_cancel_of_a_recording_starts_a_new_one ... FAILED
+test transcription_coordinator::press_cancel_tests::cancel_resumed_after_a_newer_press_leaves_its_recording_alone ... FAILED
+test transcription_coordinator::press_cancel_tests::cancelled_press_does_not_debounce_the_next_one ... FAILED
+test transcription_coordinator::cancel_tests::cancel_during_blocking_work_waits_for_worker_before_releasing_guard ... ok
+test transcription_coordinator::cancel_tests::cancel_during_post_processing_drops_the_work ... ok
+
+failures:
+
+---- actions::actions_tests::failed_delivery_is_reported_without_the_end_sound stdout ----
+
+thread 'actions::actions_tests::failed_delivery_is_reported_without_the_end_sound' (478618) panicked at src/actions.rs:1974:9:
+assertion failed: should_report_paste_error(&copy_only_failed)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- shortcut::handler::tests::cancel_while_a_received_key_press_is_resolved_keeps_it_from_recording stdout ----
+
+thread 'shortcut::handler::tests::cancel_while_a_received_key_press_is_resolved_keeps_it_from_recording' (478619) panicked at src/shortcut/handler.rs:121:13:
+["abort", "start"]
+
+---- signal_handle::tests::cancel_while_a_received_signal_is_resolved_keeps_it_from_recording stdout ----
+
+thread 'signal_handle::tests::cancel_while_a_received_signal_is_resolved_keeps_it_from_recording' (478620) panicked at src/signal_handle.rs:108:9:
+["abort", "start"]
+
+---- actions::actions_tests::concurrent_publishes_without_hard_links_never_overwrite stdout ----
+
+thread 'actions::actions_tests::concurrent_publishes_without_hard_links_never_overwrite' (478617) panicked at src/actions.rs:2021:17:
+assertion `left == right` failed: dictus-1700000100.wav, round 0
+  left: [97, 117, 100, 105, 111, 45, 97]
+ right: [97, 117, 100, 105, 111, 45, 98]
+
+---- transcription_coordinator::press_cancel_tests::cancel_before_the_microphone_opens_stops_the_recording stdout ----
+
+thread 'transcription_coordinator::press_cancel_tests::cancel_before_the_microphone_opens_stops_the_recording' (478640) panicked at src/transcription_coordinator.rs:1031:9:
+["start", "abort", "abort"]
+
+---- transcription_coordinator::press_cancel_tests::press_during_the_cancel_of_a_recording_starts_a_new_one stdout ----
+
+thread 'transcription_coordinator::press_cancel_tests::press_during_the_cancel_of_a_recording_starts_a_new_one' (478648) panicked at src/transcription_coordinator.rs:1064:9:
+assertion `left == right` failed
+  left: ["start", "abort"]
+ right: ["start", "abort", "start"]
+
+---- transcription_coordinator::press_cancel_tests::cancel_resumed_after_a_newer_press_leaves_its_recording_alone stdout ----
+
+thread 'transcription_coordinator::press_cancel_tests::cancel_resumed_after_a_newer_press_leaves_its_recording_alone' (478641) panicked at src/transcription_coordinator.rs:1046:9:
+["start", "abort"]
+
+---- transcription_coordinator::press_cancel_tests::cancelled_press_does_not_debounce_the_next_one stdout ----
+
+thread 'transcription_coordinator::press_cancel_tests::cancelled_press_does_not_debounce_the_next_one' (478646) panicked at src/transcription_coordinator.rs:1079:9:
+["abort"]
+
+
+failures:
+    actions::actions_tests::concurrent_publishes_without_hard_links_never_overwrite
+    actions::actions_tests::failed_delivery_is_reported_without_the_end_sound
+    shortcut::handler::tests::cancel_while_a_received_key_press_is_resolved_keeps_it_from_recording
+    signal_handle::tests::cancel_while_a_received_signal_is_resolved_keeps_it_from_recording
+    transcription_coordinator::press_cancel_tests::cancel_before_the_microphone_opens_stops_the_recording
+    transcription_coordinator::press_cancel_tests::cancel_resumed_after_a_newer_press_leaves_its_recording_alone
+    transcription_coordinator::press_cancel_tests::cancelled_press_does_not_debounce_the_next_one
+    transcription_coordinator::press_cancel_tests::press_during_the_cancel_of_a_recording_starts_a_new_one
+
+test result: FAILED. 16 passed; 8 failed; 0 ignored; 0 measured; 269 filtered out; finished in 0.45s
+
+# Second run: tests of 9a69e24, signal read after a later cancel
+running 5 tests
+test signal_handle::tests::legacy_post_process_routes_to_active_smart_mode ... ok
+test signal_handle::tests::legacy_post_process_without_active_mode_keeps_legacy_id ... ok
+test signal_handle::tests::plain_transcribe_is_never_rewritten ... ok
+test signal_handle::tests::cancel_while_a_received_signal_is_resolved_keeps_it_from_recording ... ok
+test signal_handle::tests::cancel_before_the_signal_thread_wakes_up_keeps_it_from_recording ... FAILED
+
+failures:
+
+---- signal_handle::tests::cancel_before_the_signal_thread_wakes_up_keeps_it_from_recording stdout ----
+
+thread 'signal_handle::tests::cancel_before_the_signal_thread_wakes_up_keeps_it_from_recording' (1035508) panicked at src/signal_handle.rs:188:9:
+["abort", "start"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    signal_handle::tests::cancel_before_the_signal_thread_wakes_up_keeps_it_from_recording
+
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 289 filtered out; finished in 0.00s

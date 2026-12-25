@@ -1,0 +1,5 @@
+head dictate, load 4.28
+{'pasted': True, 'history': 1, 'wavs': 1, 'chars': 75}
+{'pasted': True, 'history': 1, 'wavs': 1, 'chars': 75}
+{'pasted': True, 'history': 1, 'wavs': 1, 'chars': 75}
+SIGUSR1 seen: 0
