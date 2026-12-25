@@ -68,10 +68,11 @@ case "$cmd" in
     echo "VM READY run=$run snapshot=$snap boot=$(($(date +%s) - t0))s"
     ;;
   fetch)
+    run="$(resolve_run)" || die "no run: vm.sh start first"
+    ledger_set "$run" INSTALLER "" # a refused fetch must not leave the previous installer to serve/install
     pr="${1:?usage: vm.sh fetch <pr> <run-id>}"
     id="${2:-}"
     [[ "$id" =~ ^[0-9]+$ ]] || die "usage: vm.sh fetch <pr> <run-id>. The run id is the number at the end of the link in the 'Test Build Ready' comment on PR #$pr"
-    run="$(resolve_run)" || die "no run: vm.sh start first"
     name="handy-pr-$pr-x86_64-pc-windows-msvc"
     info="$(gh api "repos/$REPO/actions/runs/$id" --jq '"\(.path) \(.status) \(.conclusion)"')" || die "workflow run $id not readable"
     [ "$info" = ".github/workflows/pr-test-build.yml completed success" ] ||
@@ -90,13 +91,14 @@ case "$cmd" in
     echo "INSTALLER $exe (workflow run $id)"
     ;;
   fetch-release)
+    run="$(resolve_run)" || die "no run: vm.sh start first"
+    ledger_set "$run" INSTALLER "" # a refused fetch must not leave the previous installer to serve/install
     rel="${1:?usage: vm.sh fetch-release <release-id> [nsis|msi]}"
     case "${2:-nsis}" in
       nsis) re='_x64-setup\.exe$' ;;
       msi) re='_x64_.*\.msi$' ;;
       *) die "installer type is nsis or msi, not $2" ;;
     esac
-    run="$(resolve_run)" || die "no run: vm.sh start first"
     assets="$(gh api "repos/$REPO/releases/$rel/assets" --paginate --jq '.[] | "\(.id) \(.size) \(.name)"')" ||
       die "release $rel not readable: check the id (gh api repos/$REPO/releases)"
     match="$(awk -v re="$re" '$3 ~ re' <<< "$assets")"
