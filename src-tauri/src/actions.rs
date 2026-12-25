@@ -252,7 +252,14 @@ fn should_queue_end_sound(paste_result: &Result<utils::PasteReport, String>) -> 
 /// Whether the user must be told that the text went nowhere: the paste failed,
 /// or nothing was to be pasted and the clipboard copy failed (#143 review).
 fn should_report_paste_error(paste_result: &Result<utils::PasteReport, String>) -> bool {
-    matches!(paste_result, Err(_))
+    matches!(
+        paste_result,
+        Err(_)
+            | Ok(utils::PasteReport {
+                outcome: utils::PasteOutcome::Skipped,
+                follow_up_error: Some(_),
+            })
+    )
 }
 
 /// Single commit point helper: hands `payload` exclusively to `on_commit` if
