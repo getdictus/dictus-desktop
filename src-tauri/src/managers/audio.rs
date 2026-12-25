@@ -596,7 +596,7 @@ impl SystemMute {
     /// Drops a mute asked for but not started. One that is running or applied
     /// stays until [`set`](Self::set) undoes it.
     pub(crate) fn withdraw(&self) {
-        self.update(|_| {});
+        self.update(|t| t.requested &= t.running.unwrap_or(t.applied));
     }
 
     /// Before an exit: unmutes, and starts no new mute.
