@@ -404,14 +404,15 @@ impl<D: Dictation> Worker<D> {
 
     fn input(&mut self, input: Input) {
         let binding_id = &input.binding_id;
+        // Releases too: an old one must not end a newer recording. And before
+        // the debounce: a cancelled press must not hide the next one.
+        if input.received != self.cancel.received() {
+            debug!("Dropped input for '{binding_id}': cancelled before it was handled");
+            return;
+        }
         if input.is_pressed {
-            // Before the debounce: a cancelled press must not hide the next one.
-            if input.received != self.cancel.received() {
-                debug!("Dropped press for '{binding_id}': cancelled before it was handled");
-                return;
-            }
             // Debounce rapid-fire press events (key repeat / double-tap), but
-            // not across a cancel. Releases always pass through for push-to-talk.
+            // not across a cancel. Releases are never debounced (push-to-talk).
             let now = Instant::now();
             if self
                 .last_press
