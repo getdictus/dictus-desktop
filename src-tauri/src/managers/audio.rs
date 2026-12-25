@@ -590,7 +590,7 @@ impl SystemMute {
     }
 
     pub(crate) fn set(&self, mute: bool) {
-        self.update(|t| t.requested = mute && !t.closed);
+        self.update(|t| t.requested = mute);
     }
 
     /// Drops a mute asked for but not started. One that is running or applied
@@ -601,10 +601,7 @@ impl SystemMute {
 
     /// Before an exit: unmutes, and starts no new mute.
     pub(crate) fn close(&self) {
-        self.update(|t| {
-            t.closed = true;
-            t.requested = false;
-        });
+        self.update(|t| t.closed = true);
     }
 
     /// The exit did not happen: a dictation still recording is muted again.
