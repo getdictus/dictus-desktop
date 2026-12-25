@@ -58,11 +58,11 @@ task_state() {
 }
 
 # One fetch, fetch-release, serve or install at a time per session, so that none changes the installer
-# under another. No wait by default: a waiting command could resume after cleanup.sh. Held on fd 9
+# under another. A command never waits: it could resume after cleanup.sh. Held on fd 9
 # until the command ends, by its child processes too. Neither the run lock nor the build lock.
 lock_session() {
   exec 9> "$1/vm-cmd.lock"
-  flock -w "${DICTUS_CMD_LOCK_WAIT_S:-0}" 9 || die "another vm.sh command of this session is still running: wait for it to end, then retry"
+  flock -n 9 || die "another vm.sh command of this session is still running: wait for it to end, then retry"
 }
 
 # Stop the HTTP server of this run, and only it: checked by pid and start time.
