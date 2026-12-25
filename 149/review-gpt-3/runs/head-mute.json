@@ -1,0 +1,170 @@
+[
+{
+"plan": "dictate",
+"start_sound": 79,
+"muted": 539,
+"sink_muted": true,
+"unmuted_after_stop": 19,
+"end_sound_after_stop": 664,
+"unmuted_before_end_sound": true,
+"pasted": true,
+"sink_muted_after": false,
+"history": 1,
+"wavs": 1,
+"chars": 75
+},
+{
+"plan": "dictate",
+"start_sound": 8,
+"muted": 469,
+"sink_muted": true,
+"unmuted_after_stop": 16,
+"end_sound_after_stop": 651,
+"unmuted_before_end_sound": true,
+"pasted": true,
+"sink_muted_after": false,
+"history": 1,
+"wavs": 1,
+"chars": 75
+},
+{
+"plan": "dictate",
+"start_sound": 8,
+"muted": 476,
+"sink_muted": true,
+"unmuted_after_stop": 18,
+"end_sound_after_stop": 704,
+"unmuted_before_end_sound": true,
+"pasted": true,
+"sink_muted_after": false,
+"history": 1,
+"wavs": 1,
+"chars": 75
+},
+{
+"plan": "dictate, unmute hangs",
+"pasted": true,
+"still_muted_at_paste": true,
+"end_sound_before_unmute": false,
+"unmuted_after_stop": 745,
+"end_sound_after_stop": 747,
+"sink_muted_after": false,
+"history": 1,
+"wavs": 1,
+"chars": 75
+},
+{
+"plan": "dictate, unmute hangs",
+"pasted": true,
+"still_muted_at_paste": true,
+"end_sound_before_unmute": false,
+"unmuted_after_stop": 727,
+"end_sound_after_stop": 729,
+"sink_muted_after": false,
+"history": 1,
+"wavs": 1,
+"chars": 75
+},
+{
+"plan": "dictate, unmute hangs",
+"pasted": true,
+"still_muted_at_paste": true,
+"end_sound_before_unmute": false,
+"unmuted_after_stop": 696,
+"end_sound_after_stop": 698,
+"sink_muted_after": false,
+"history": 0,
+"wavs": 0,
+"chars": 75
+},
+{
+"plan": "cancel",
+"recording_before": true,
+"capture_gone_after_cancel": 154,
+"command_still_hung_then": false,
+"unmuted_after_cancel": 108,
+"commands": [
+"begin1",
+"end1",
+"begin0",
+"end0"
+],
+"sink_muted_after": false,
+"changed": {}
+},
+{
+"plan": "cancel",
+"recording_before": true,
+"capture_gone_after_cancel": 133,
+"command_still_hung_then": false,
+"unmuted_after_cancel": 88,
+"commands": [
+"begin1",
+"end1",
+"begin0",
+"end0"
+],
+"sink_muted_after": false,
+"changed": {}
+},
+{
+"plan": "cancel",
+"recording_before": true,
+"capture_gone_after_cancel": 106,
+"command_still_hung_then": false,
+"unmuted_after_cancel": 62,
+"commands": [
+"begin1",
+"end1",
+"begin0",
+"end0"
+],
+"sink_muted_after": false,
+"changed": {}
+},
+{
+"plan": "cancel, mute command hangs",
+"recording_before": true,
+"capture_gone_after_cancel": 187,
+"command_still_hung_then": true,
+"unmuted_after_cancel": 269,
+"commands": [
+"begin1",
+"end1",
+"begin0",
+"end0"
+],
+"sink_muted_after": false,
+"changed": {}
+},
+{
+"plan": "cancel, mute command hangs",
+"recording_before": true,
+"capture_gone_after_cancel": 113,
+"command_still_hung_then": true,
+"unmuted_after_cancel": 186,
+"commands": [
+"begin1",
+"end1",
+"begin0",
+"end0"
+],
+"sink_muted_after": false,
+"changed": {}
+},
+{
+"plan": "cancel, mute command hangs",
+"recording_before": true,
+"capture_gone_after_cancel": 176,
+"command_still_hung_then": true,
+"unmuted_after_cancel": 252,
+"commands": [
+"begin1",
+"end1",
+"begin0",
+"end0"
+],
+"sink_muted_after": false,
+"changed": {}
+}
+]

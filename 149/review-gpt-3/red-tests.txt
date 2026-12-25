@@ -1,0 +1,34 @@
+running 24 tests
+test actions::actions_tests::end_sound_is_dropped_when_a_new_dictation_starts_during_its_wait ... FAILED
+test exit::tests::exit_while_muted_unmutes_and_allows_no_new_mute ... FAILED
+test actions::actions_tests::paste_does_not_wait_for_the_unmute ... FAILED
+test actions::actions_tests::nothing_pasted_neither_waits_nor_plays ... FAILED
+test exit::tests::exit_waits_for_the_unmute_but_not_for_ever ... FAILED
+test exit::tests::exit_waits_for_a_committed_save ... FAILED
+test managers::audio::mute_tests::mute_of_an_ended_dictation_never_runs_in_the_next_one ... FAILED
+thread 'actions::actions_tests::end_sound_is_dropped_when_a_new_dictation_starts_during_its_wait' (1660556) panicked at src/actions.rs:2175:9:
+assertion `left == right` failed
+  left: ["wait", "paste", "end sound"]
+ right: ["paste", "wait"]
+thread 'exit::tests::exit_while_muted_unmutes_and_allows_no_new_mute' (1660566) panicked at src/exit.rs:119:9:
+assertion `left == right` failed
+  left: []
+ right: [false]
+thread 'actions::actions_tests::paste_does_not_wait_for_the_unmute' (1660561) panicked at src/actions.rs:2167:9:
+assertion `left == right` failed
+  left: ["wait", "paste", "end sound"]
+ right: ["paste", "wait", "end sound"]
+thread 'actions::actions_tests::nothing_pasted_neither_waits_nor_plays' (1660560) panicked at src/actions.rs:2183:9:
+assertion `left == right` failed
+  left: ["wait", "paste"]
+ right: ["paste"]
+thread 'exit::tests::exit_waits_for_the_unmute_but_not_for_ever' (1660565) panicked at src/exit.rs:99:9:
+the unmute has not run
+thread 'exit::tests::exit_waits_for_a_committed_save' (1660564) panicked at src/exit.rs:146:13:
+exited before the row was inserted
+thread 'managers::audio::mute_tests::mute_of_an_ended_dictation_never_runs_in_the_next_one' (1660586) panicked at src/managers/audio.rs:1226:9:
+assertion `left == right` failed
+  left: [true, false]
+ right: []
+test result: FAILED. 17 passed; 7 failed; 0 ignored; 0 measured; 287 filtered out; finished in 0.00s
+exit=101

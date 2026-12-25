@@ -1,0 +1,8 @@
+#!/usr/bin/bash
+# Stands in for wpctl in the app's PATH: the private PipeWire graph has no session manager, so no default sink.
+# Logs each command, mutes the private null sink itself, and hangs while the file "hang" exists.
+d=$(dirname "$0"); id=$(cat "$d/sink"); v=$([ "$3" = 1 ] && echo true || echo false)
+echo "$(date +%s%3N) begin $3" >> "$d/log"
+while [ -e "$d/hang" ]; do sleep 0.02; done
+pw-cli set-param "$id" Props "{ mute: $v }" > /dev/null
+echo "$(date +%s%3N) end $3" >> "$d/log"

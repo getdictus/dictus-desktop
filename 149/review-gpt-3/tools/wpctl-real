@@ -1,0 +1,3 @@
+#!/bin/sh
+# The system's wpctl on the machine's own PipeWire: the app itself runs on a private one, for its microphone.
+XDG_RUNTIME_DIR=/run/user/$(id -u) exec /usr/bin/wpctl "$@"

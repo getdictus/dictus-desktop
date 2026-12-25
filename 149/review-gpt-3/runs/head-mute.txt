@@ -1,0 +1,14 @@
+head-3 mute, load 3.93
+{'plan': 'dictate', 'start_sound': 79, 'muted': 539, 'sink_muted': True, 'unmuted_after_stop': 19, 'end_sound_after_stop': 664, 'unmuted_before_end_sound': True, 'pasted': True, 'sink_muted_after': False, 'history': 1, 'wavs': 1, 'chars': 75}
+{'plan': 'dictate', 'start_sound': 8, 'muted': 469, 'sink_muted': True, 'unmuted_after_stop': 16, 'end_sound_after_stop': 651, 'unmuted_before_end_sound': True, 'pasted': True, 'sink_muted_after': False, 'history': 1, 'wavs': 1, 'chars': 75}
+{'plan': 'dictate', 'start_sound': 8, 'muted': 476, 'sink_muted': True, 'unmuted_after_stop': 18, 'end_sound_after_stop': 704, 'unmuted_before_end_sound': True, 'pasted': True, 'sink_muted_after': False, 'history': 1, 'wavs': 1, 'chars': 75}
+{'plan': 'dictate, unmute hangs', 'pasted': True, 'still_muted_at_paste': True, 'end_sound_before_unmute': False, 'unmuted_after_stop': 745, 'end_sound_after_stop': 747, 'sink_muted_after': False, 'history': 1, 'wavs': 1, 'chars': 75}
+{'plan': 'dictate, unmute hangs', 'pasted': True, 'still_muted_at_paste': True, 'end_sound_before_unmute': False, 'unmuted_after_stop': 727, 'end_sound_after_stop': 729, 'sink_muted_after': False, 'history': 1, 'wavs': 1, 'chars': 75}
+{'plan': 'dictate, unmute hangs', 'pasted': True, 'still_muted_at_paste': True, 'end_sound_before_unmute': False, 'unmuted_after_stop': 696, 'end_sound_after_stop': 698, 'sink_muted_after': False, 'history': 0, 'wavs': 0, 'chars': 75}
+{'plan': 'cancel', 'recording_before': True, 'capture_gone_after_cancel': 154, 'command_still_hung_then': False, 'unmuted_after_cancel': 108, 'commands': ['begin1', 'end1', 'begin0', 'end0'], 'sink_muted_after': False, 'changed': {}}
+{'plan': 'cancel', 'recording_before': True, 'capture_gone_after_cancel': 133, 'command_still_hung_then': False, 'unmuted_after_cancel': 88, 'commands': ['begin1', 'end1', 'begin0', 'end0'], 'sink_muted_after': False, 'changed': {}}
+{'plan': 'cancel', 'recording_before': True, 'capture_gone_after_cancel': 106, 'command_still_hung_then': False, 'unmuted_after_cancel': 62, 'commands': ['begin1', 'end1', 'begin0', 'end0'], 'sink_muted_after': False, 'changed': {}}
+{'plan': 'cancel, mute command hangs', 'recording_before': True, 'capture_gone_after_cancel': 187, 'command_still_hung_then': True, 'unmuted_after_cancel': 269, 'commands': ['begin1', 'end1', 'begin0', 'end0'], 'sink_muted_after': False, 'changed': {}}
+{'plan': 'cancel, mute command hangs', 'recording_before': True, 'capture_gone_after_cancel': 113, 'command_still_hung_then': True, 'unmuted_after_cancel': 186, 'commands': ['begin1', 'end1', 'begin0', 'end0'], 'sink_muted_after': False, 'changed': {}}
+{'plan': 'cancel, mute command hangs', 'recording_before': True, 'capture_gone_after_cancel': 176, 'command_still_hung_then': True, 'unmuted_after_cancel': 252, 'commands': ['begin1', 'end1', 'begin0', 'end0'], 'sink_muted_after': False, 'changed': {}}
+SIGUSR1 seen: 0
