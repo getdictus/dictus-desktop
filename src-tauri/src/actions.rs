@@ -175,14 +175,29 @@ impl StagedWav {
                 }
                 Err(_) => {
                     // Fallback for filesystems without hard links (e.g. FAT/FUSE).
-                    if final_path.exists() {
-                        suffix += 1;
-                        continue;
+                    // Creating the file reserves the name: it fails if the file
+                    // exists, so the rename only ever replaces our own empty file.
+                    let reserved = std::fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(&final_path);
+                    match reserved {
+                        Ok(_) => {}
+                        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                            suffix += 1;
+                            continue;
+                        }
+                        Err(e) => {
+                            error!("Failed to publish staged WAV file: {}", e);
+                            self.temp_path = Some(temp_path);
+                            return None;
+                        }
                     }
                     match std::fs::rename(&temp_path, &final_path) {
                         Ok(()) => return Some(file_name),
                         Err(e) => {
                             error!("Failed to publish staged WAV file: {}", e);
+                            let _ = std::fs::remove_file(&final_path);
                             self.temp_path = Some(temp_path);
                             return None;
                         }
