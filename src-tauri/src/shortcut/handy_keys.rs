@@ -41,6 +41,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::settings::{self, get_settings, ShortcutBinding};
 
 use super::handler::handle_shortcut_event;
+use crate::transcription_coordinator::received;
 
 /// Commands that can be sent to the hotkey manager thread
 enum ManagerCommand {
@@ -126,13 +127,14 @@ impl HandyKeysState {
         loop {
             // Check for hotkey events (non-blocking)
             while let Some(event) = manager.try_recv() {
+                let received = received(&app);
                 if let Some((binding_id, hotkey_string)) = hotkey_to_binding.get(&event.id) {
                     debug!(
                         "handy-keys event: binding={}, hotkey={}, state={:?}",
                         binding_id, hotkey_string, event.state
                     );
                     let is_pressed = event.state == HotkeyState::Pressed;
-                    handle_shortcut_event(&app, binding_id, hotkey_string, is_pressed);
+                    handle_shortcut_event(&app, received, binding_id, hotkey_string, is_pressed);
                 }
             }
 

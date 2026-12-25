@@ -324,7 +324,7 @@ impl HistoryManager {
         let title = self.format_timestamp_title(timestamp);
 
         let conn = self.get_connection()?;
-        let entry = Self::insert_entry_with_conn(
+        let entry = Self::insert_then(
             &conn,
             NewHistoryEntry {
                 file_name,
@@ -337,21 +337,8 @@ impl HistoryManager {
                 source,
                 duration_ms,
             },
+            || self.cleanup_old_entries(),
         )?;
-
-        debug!("Saved history entry with id {}", entry.id);
-
-        // Retention is housekeeping, not part of the save contract. The row is
-        // already committed at this point, so returning Err here would tell the
-        // caller the save failed — and the import caller reacts to a storage
-        // failure by deleting the managed WAV, which would leave a history
-        // entry pointing at a recording that no longer exists.
-        if let Err(e) = self.cleanup_old_entries() {
-            error!(
-                "Retention cleanup failed after saving entry {}: {}",
-                entry.id, e
-            );
-        }
 
         // Emit typed event for real-time frontend updates
         if let Err(e) = (HistoryUpdatePayload::Added {
@@ -362,6 +349,30 @@ impl HistoryManager {
             error!("Failed to emit history-updated event: {}", e);
         }
 
+        Ok(entry)
+    }
+
+    /// Inserts the row, then runs `cleanup`. `Err` always means that there is no
+    /// row: callers delete the recording then.
+    fn insert_then(
+        conn: &Connection,
+        new: NewHistoryEntry,
+        cleanup: impl FnOnce() -> Result<()>,
+    ) -> Result<HistoryEntry> {
+        let entry = Self::insert_entry_with_conn(conn, new)?;
+
+        debug!("Saved history entry with id {}", entry.id);
+
+        // Retention is housekeeping, not part of the save contract. The row is
+        // already committed at this point, so returning Err here would tell the
+        // caller the save failed, and it would delete the managed WAV: a history
+        // entry pointing at a recording that no longer exists.
+        if let Err(e) = cleanup() {
+            error!(
+                "Retention cleanup failed after saving entry {}: {}",
+                entry.id, e
+            );
+        }
         Ok(entry)
     }
 
@@ -796,11 +807,31 @@ impl HistoryManager {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use rusqlite::{params, Connection};
 
-    fn setup_conn() -> Connection {
+    /// Saves a dictation recorded in `file_name`, as `save_entry` does.
+    pub(crate) fn save_dictation(
+        conn: &Connection,
+        file_name: String,
+        cleanup: impl FnOnce() -> Result<()>,
+    ) -> Result<HistoryEntry> {
+        let new = NewHistoryEntry {
+            file_name,
+            timestamp: 7,
+            title: "Recording 7".to_string(),
+            transcription_text: "text".to_string(),
+            post_processed_text: None,
+            post_process_prompt: None,
+            post_process_requested: false,
+            source: HistorySource::Microphone,
+            duration_ms: None,
+        };
+        HistoryManager::insert_then(conn, new, cleanup)
+    }
+
+    pub(crate) fn setup_conn() -> Connection {
         let conn = Connection::open_in_memory().expect("open in-memory db");
         conn.execute_batch(
             "CREATE TABLE transcription_history (

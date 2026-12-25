@@ -7,6 +7,7 @@ pub mod audio_toolkit;
 pub mod cli;
 mod clipboard;
 mod commands;
+mod exit;
 mod file_transcription;
 mod helpers;
 mod input;
@@ -40,10 +41,6 @@ use managers::history::HistoryManager;
 use managers::llm::LlmManager;
 use managers::model::ModelManager;
 use managers::transcription::TranscriptionManager;
-#[cfg(unix)]
-use signal_hook::consts::{SIGUSR1, SIGUSR2};
-#[cfg(unix)]
-use signal_hook::iterator::Signals;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 pub use transcription_coordinator::{
@@ -324,11 +321,9 @@ fn initialize_core_logic(app_handle: &AppHandle) {
 
     #[cfg(target_os = "linux")]
     webkit_gc_signal::log_gc_signal();
-    #[cfg(unix)]
-    let signals = Signals::new([SIGUSR1, SIGUSR2]).unwrap();
     // Set up signal handlers for toggling transcription
     #[cfg(unix)]
-    signal_handle::setup_signal_handler(app_handle.clone(), signals);
+    signal_handle::setup_signal_handler(app_handle.clone());
 
     // Apply macOS Accessory policy if starting hidden and tray is available.
     // If the tray icon is disabled, keep the dock icon so the user can reopen.
@@ -575,6 +570,8 @@ pub fn run(cli_args: CliArgs) {
             commands::initialize_enigo,
             commands::initialize_shortcuts,
             commands::simulate_updater_restart,
+            commands::prepare_for_exit,
+            commands::exit_aborted,
             commands::models::get_available_models,
             commands::models::get_model_info,
             commands::models::download_model,
@@ -689,10 +686,16 @@ pub fn run(cli_args: CliArgs) {
 
     builder
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            let received = transcription_coordinator::received(app);
             if args.iter().any(|a| a == "--toggle-transcription") {
-                signal_handle::send_transcription_input(app, "transcribe", "CLI");
+                signal_handle::send_transcription_input(app, received, "transcribe", "CLI");
             } else if args.iter().any(|a| a == "--toggle-post-process") {
-                signal_handle::send_transcription_input(app, "transcribe_with_post_process", "CLI");
+                signal_handle::send_transcription_input(
+                    app,
+                    received,
+                    "transcribe_with_post_process",
+                    "CLI",
+                );
             } else if args.iter().any(|a| a == "--cancel") {
                 crate::utils::cancel_current_operation(app);
             } else {
@@ -754,12 +757,16 @@ pub fn run(cli_args: CliArgs) {
             FILE_LOG_LEVEL.store(file_log_level.to_level_filter() as u8, Ordering::Relaxed);
             logging::set_log_transcripts(settings.log_transcripts);
             let app_handle = app.handle().clone();
-            app.manage(TranscriptionCoordinator::new(app_handle.clone()));
+            let dictation_cancel = DictationCancel::new();
+            app.manage(TranscriptionCoordinator::new(
+                app_handle.clone(),
+                dictation_cancel.clone(),
+            ));
             // Shared-engine arbiter and the imported-file job slot. Registered
             // before initialize_core_logic so both the dictation pipeline and
             // the import commands can reach them.
             app.manage(Arc::new(TranscriptionActivity::new()));
-            app.manage(DictationCancel::new());
+            app.manage(dictation_cancel);
             app.manage(Arc::new(file_transcription::FileTranscriptionState::new()));
 
             initialize_core_logic(&app_handle);
@@ -839,11 +846,14 @@ pub fn run(cli_args: CliArgs) {
             if let tauri::RunEvent::Reopen { .. } = &event {
                 show_main_window(app);
             }
-            // Every quit path ends here: finalize a meeting recording's open files.
+            // Every quit path ends here (a Windows update is the exception, see
+            // `commands::prepare_for_exit`): finalize a meeting recording's open
+            // files, unmute, finish saving to History.
             if let tauri::RunEvent::Exit = &event {
                 if let Some(recorder) = app.try_state::<meeting::MeetingRecorder>() {
                     recorder.stop();
                 }
+                exit::prepare(app);
             }
             let _ = (app, event); // suppress unused warnings on non-macOS
         });
