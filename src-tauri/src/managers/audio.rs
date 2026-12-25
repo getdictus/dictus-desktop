@@ -7,11 +7,15 @@ use crate::settings::{get_settings, AppSettings};
 use crate::utils;
 use log::{debug, error, info, warn};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::Manager;
 
 const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long a paste waits for a slow unmute, for its end sound to be heard.
+const UNMUTE_MAX_WAIT: Duration = Duration::from_secs(1);
 
 fn set_mute(mute: bool) {
     // Expected behavior:
@@ -263,6 +267,14 @@ impl AudioRecordingManager {
         self.lifecycle.remove_mute(|m| self.mute_queue.push(m));
     }
 
+    /// Call before the end sound, so that it is heard: waits until the unmute of
+    /// [`remove_mute`](Self::remove_mute) has run. Bounded, the command can hang.
+    pub fn wait_unmuted(&self) {
+        if !self.mute_queue.wait_applied(UNMUTE_MAX_WAIT) {
+            warn!("System audio still not unmuted after {UNMUTE_MAX_WAIT:?}");
+        }
+    }
+
     pub fn preload_vad(&self) -> Result<(), anyhow::Error> {
         let mut recorder_opt = self.recorder.lock().unwrap();
         if recorder_opt.is_none() {
@@ -511,19 +523,46 @@ impl AudioRecordingManager {
     }
 }
 
-/// Runs the system mute commands, in the order they are pushed.
+enum MuteCommand {
+    Mute(bool),
+    /// Answers once every command before it has run.
+    Applied(Sender<()>),
+}
+
+/// Runs the system mute commands one at a time, in the order they are pushed,
+/// on their own thread: they can be slow or hang, and neither the coordinator
+/// nor a lock may wait for them (a cancel has to close the microphone).
 #[derive(Clone)]
 struct MuteQueue {
-    run: Arc<dyn Fn(bool) + Send + Sync>,
+    tx: Sender<MuteCommand>,
 }
 
 impl MuteQueue {
-    fn new(run: impl Fn(bool) + Send + Sync + 'static) -> Self {
-        Self { run: Arc::new(run) }
+    fn new(run: impl Fn(bool) + Send + 'static) -> Self {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            for command in rx {
+                match command {
+                    MuteCommand::Mute(mute) => run(mute),
+                    MuteCommand::Applied(done) => {
+                        let _ = done.send(());
+                    }
+                }
+            }
+        });
+        Self { tx }
     }
 
     fn push(&self, mute: bool) {
-        (self.run)(mute);
+        if self.tx.send(MuteCommand::Mute(mute)).is_err() {
+            error!("The system mute thread is not running");
+        }
+    }
+
+    /// Waits until the commands pushed so far have run, at most `max`.
+    fn wait_applied(&self, max: Duration) -> bool {
+        let (done, applied) = mpsc::channel();
+        self.tx.send(MuteCommand::Applied(done)).is_ok() && applied.recv_timeout(max).is_ok()
     }
 }
 
@@ -648,16 +687,22 @@ impl RecordingLifecycle {
 
     /// Disarms any active/pending mute session *before* publishing Idle or
     /// running `stop_recorder`, so a sleeping start-sound worker waking up
-    /// during recorder shutdown can never apply mute after cancellation.
+    /// during recorder shutdown can never apply mute after cancellation. System
+    /// audio comes back only *after* `stop_recorder`, so the microphone never
+    /// captures it.
     pub(crate) fn cancel(&self, on_mute: impl Fn(bool), stop_recorder: impl FnOnce()) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        self.apply_mute(&on_mute, MuteState::clear);
+        self.apply_mute(&on_mute, |m| {
+            m.disarm();
+            None
+        });
 
         if matches!(*state, RecordingState::Recording { .. }) {
             *state = RecordingState::Idle;
             drop(state);
             stop_recorder();
         }
+        self.apply_mute(&on_mute, MuteState::unmute_if_inactive);
     }
 
     pub(crate) fn finish_start_sound(&self, session_id: u64, on_mute: impl FnOnce(bool)) {
@@ -757,13 +802,24 @@ impl MuteState {
     }
 
     pub(crate) fn clear(&mut self) -> Option<bool> {
+        self.disarm();
+        self.unmute_if_inactive()
+    }
+
+    /// Ends the session, so nothing mutes for it any more, but leaves the system
+    /// audio as it is: [`unmute_if_inactive`](Self::unmute_if_inactive) follows.
+    fn disarm(&mut self) {
         if let Some(session) = self.active.take() {
             self.cleared_through = self.cleared_through.max(session.id);
         }
         if let Some(id) = self.pending_sound_done.take() {
             self.cleared_through = self.cleared_through.max(id);
         }
-        if self.muted {
+    }
+
+    /// Unmutes, unless a newer session has begun: it already did.
+    fn unmute_if_inactive(&mut self) -> Option<bool> {
+        if self.active.is_none() && self.muted {
             self.muted = false;
             Some(false)
         } else {
@@ -1096,5 +1152,30 @@ mod mute_tests {
     #[test]
     fn cancel_stops_the_capture_while_the_mute_after_the_start_sound_is_stuck() {
         cancel_behind_a_stuck_mute_command(true);
+    }
+
+    // The end sound waits for the unmute, but never for a stuck command.
+    #[test]
+    fn end_sound_waits_for_the_unmute_unless_it_is_stuck() {
+        use super::MuteQueue;
+        use std::sync::{mpsc, Arc, Mutex};
+        use std::time::Duration;
+
+        let ran = Arc::new(Mutex::new(Vec::new()));
+        let (unblock, blocked) = mpsc::channel::<()>();
+        let queue = {
+            let ran = Arc::clone(&ran);
+            MuteQueue::new(move |m| {
+                blocked.recv().unwrap();
+                ran.lock().unwrap().push(m);
+            })
+        };
+        queue.push(true);
+        queue.push(false);
+        assert!(!queue.wait_applied(Duration::ZERO), "both are stuck");
+        unblock.send(()).unwrap();
+        unblock.send(()).unwrap();
+        assert!(queue.wait_applied(Duration::from_secs(5)));
+        assert_eq!(*ran.lock().unwrap(), [true, false]);
     }
 }

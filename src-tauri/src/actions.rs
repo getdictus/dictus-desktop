@@ -1481,6 +1481,12 @@ fn spawn_transcription_task(
                                 ah.run_on_main_thread(job).map_err(|e| format!("{:?}", e))
                             };
 
+                            // Here rather than in the paste job, which runs on the
+                            // main thread on macOS and Windows.
+                            if get_settings(&ah).audio_feedback {
+                                rm.wait_unmuted();
+                            }
+
                             dispatch_paste_or_recover(
                                 pending_paste,
                                 dispatch,
