@@ -37,3 +37,5 @@ No frontend or UI gesture changes were made (cancellation during processing was 
 Cancel sent at the moment of the press, fixed in `824b06a`: see [`149/`](./149/README.md).
 
 Review of `824b06a`: see [`149/review-gpt/`](./149/review-gpt/README.md).
+
+Second review, of `fbad717`: see [`149/review-gpt-2/`](./149/review-gpt-2/README.md).

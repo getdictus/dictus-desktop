@@ -1,0 +1,10 @@
+head again, load 2.41
+cancel 100 ms after a press, new press  0 ms after the cancel: records 10 of 10; both presses seen 10; idle after a last cancel 10; other changes []
+cancel 100 ms after a press, new press  5 ms after the cancel: records 10 of 10; both presses seen 10; idle after a last cancel 10; other changes []
+cancel 100 ms after a press, new press 10 ms after the cancel: records 10 of 10; both presses seen 10; idle after a last cancel 10; other changes []
+cancel 100 ms after a press, new press 50 ms after the cancel: records 10 of 10; both presses seen 10; idle after a last cancel 10; other changes []
+cancel   0 ms after a press, new press  0 ms after the cancel: records 10 of 10; both presses seen 10; idle after a last cancel 10; other changes []
+cancel   0 ms after a press, new press  5 ms after the cancel: records 10 of 10; both presses seen 10; idle after a last cancel 10; other changes []
+cancel   0 ms after a press, new press 10 ms after the cancel: records 10 of 10; both presses seen 10; idle after a last cancel 10; other changes []
+cancel   0 ms after a press, new press 50 ms after the cancel: records 10 of 10; both presses seen 10; idle after a last cancel 10; other changes []
+SIGUSR1 seen: 0

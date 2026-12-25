@@ -1,0 +1,24 @@
+running 7 tests
+test managers::audio::mute_tests::cancel_stops_the_capture_before_unmuting ... FAILED
+test signal_handle::tests::older_signal_handler_finishing_last_keeps_the_newer_press ... FAILED
+test transcription_coordinator::press_cancel_tests::release_from_before_a_cancel_does_not_stop_the_next_recording ... FAILED
+test actions::actions_tests::wav_is_removed_when_its_history_row_was_not_inserted ... FAILED
+test actions::actions_tests::wav_is_kept_when_only_the_cleanup_after_its_row_failed ... ok
+test managers::audio::mute_tests::cancel_stops_the_capture_while_the_mute_after_the_start_sound_is_stuck ... FAILED
+test managers::audio::mute_tests::cancel_stops_the_capture_while_the_mute_of_the_start_is_stuck ... FAILED
+thread 'managers::audio::mute_tests::cancel_stops_the_capture_before_unmuting' (1258742) panicked at src/managers/audio.rs:1024:9:
+assertion `left == right` failed
+  left: ["mute", "unmute", "capture stopped"]
+ right: ["mute", "capture stopped", "unmute"]
+thread 'signal_handle::tests::older_signal_handler_finishing_last_keeps_the_newer_press' (1258745) panicked at src/signal_handle.rs:216:9:
+["abort"]
+thread 'transcription_coordinator::press_cancel_tests::release_from_before_a_cancel_does_not_stop_the_next_recording' (1258746) panicked at src/transcription_coordinator.rs:1081:9:
+["abort", "start", "stop"]
+thread 'actions::actions_tests::wav_is_removed_when_its_history_row_was_not_inserted' (1258741) panicked at src/actions.rs:2092:9:
+orphan WAV left on disk
+thread 'managers::audio::mute_tests::cancel_stops_the_capture_while_the_mute_after_the_start_sound_is_stuck' (1258743) panicked at src/managers/audio.rs:1086:9:
+still capturing behind the mute command
+thread 'managers::audio::mute_tests::cancel_stops_the_capture_while_the_mute_of_the_start_is_stuck' (1258744) panicked at src/managers/audio.rs:1086:9:
+still capturing behind the mute command
+test result: FAILED. 1 passed; 6 failed; 0 ignored; 0 measured; 294 filtered out; finished in 5.00s
+exit=101
