@@ -206,9 +206,25 @@ jobs:
           $sdkDir = Join-Path $env:GITHUB_WORKSPACE "VULKAN_SDK"
           $binPath = Join-Path $sdkDir "Bin"
           $glslc = Join-Path $binPath "glslc.exe"
-          if (Test-Path $glslc) {
+          # The cache is only good if glslc runs: a corrupt file makes pwsh throw,
+          # a file that starts but fails returns a non-zero exit code.
+          function Test-Glslc {
+            if (-not (Test-Path $glslc)) { return $false }
+            try {
+              & $glslc --version | Out-Host
+              return $LASTEXITCODE -eq 0
+            } catch {
+              Write-Host "glslc.exe does not start: $_"
+              return $false
+            }
+          }
+          if (Test-Glslc) {
             Write-Host "Vulkan SDK binaries restored from the cache, no download needed"
           } else {
+            if (Test-Path $glslc) {
+              Write-Host "::warning::The cached glslc.exe does not work, installing it again"
+              Remove-Item -Force $glslc
+            }
             $version = $env:WINDOWS_VULKAN_SDK_VERSION
             $url = "https://sdk.lunarg.com/sdk/download/$version/warm/InstallVulkanARM64-$version.exe"
             $installer = Join-Path $env:RUNNER_TEMP "vulkan_sdk_arm.exe"
@@ -224,10 +240,9 @@ jobs:
             & $sevenZip x $installer "-o$sdkDir" -aos
             if ($LASTEXITCODE -ne 0) { throw "7z failed with exit code $LASTEXITCODE" }
             Remove-Item $installer
+            if (-not (Test-Glslc)) { throw "glslc.exe from Vulkan SDK $version does not work after a fresh install" }
           }
           Add-Content -Path $env:GITHUB_PATH -Value $binPath
-          Write-Host "Verifying glslc..."
-          & $glslc --version
 
       - name: Cache trusted-signing-cli
         if: contains(inputs.platform, 'windows') && inputs.sign-binaries
