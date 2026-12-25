@@ -75,20 +75,20 @@ fn forward_trigger(
 /// reads the signals may only wake up after a later cancel (#149).
 #[cfg(unix)]
 struct SignalPress {
-    /// [`Received`] of the last signal, or [`Self::NONE`] once taken.
+    /// [`Received`] of the last signal plus one, or [`Self::NONE`] once taken.
     received: Arc<AtomicU64>,
 }
 
 #[cfg(unix)]
 impl SignalPress {
-    const NONE: u64 = u64::MAX;
+    const NONE: u64 = 0;
 
     fn register(signal: i32, coordinator: &TranscriptionCoordinator) -> std::io::Result<Self> {
         let cancels = coordinator.cancel_count();
         let received = Arc::new(AtomicU64::new(Self::NONE));
         let noted = Arc::clone(&received);
-        // SAFETY: the handler only loads and stores atomics, which is allowed
-        // in a signal handler, and it cannot panic.
+        // SAFETY: the handler only uses atomics, which is allowed in a signal
+        // handler, and it cannot panic.
         unsafe {
             signal_hook::low_level::register(signal, move || {
                 Self::note(&noted, cancels.load(Ordering::SeqCst));
@@ -97,16 +97,17 @@ impl SignalPress {
         Ok(Self { received })
     }
 
-    /// Handler side: a signal came after `cancels` cancels.
+    /// Handler side: a signal came after `cancels` cancels. Handlers can
+    /// overlap on several threads: the newest signal wins, not the last writer.
     fn note(noted: &AtomicU64, cancels: u64) {
-        noted.store(cancels, Ordering::SeqCst);
+        noted.fetch_max(cancels + 1, Ordering::SeqCst);
     }
 
     /// `None` if this signal was already taken together with the one before.
     fn take(&self) -> Option<Received> {
         match self.received.swap(Self::NONE, Ordering::SeqCst) {
             Self::NONE => None,
-            cancels => Some(Received(cancels)),
+            noted => Some(Received(noted - 1)),
         }
     }
 }
