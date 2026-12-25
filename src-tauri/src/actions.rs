@@ -269,7 +269,8 @@ fn should_queue_end_sound(paste_result: &Result<utils::PasteReport, String>) -> 
 enum EndSound {
     None,
     Queued,
-    /// Plays from this thread once the system audio is back.
+    /// Plays from this thread once the system audio is back. Only tests join it.
+    #[cfg_attr(not(test), allow(dead_code))]
     Waiting(std::thread::JoinHandle<()>),
 }
 
