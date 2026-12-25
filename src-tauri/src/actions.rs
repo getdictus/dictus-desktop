@@ -1023,7 +1023,8 @@ async fn process_transcription_output_cancellable(
         return None;
     }
 
-    if post_process {
+    // Nothing was said, or only hesitations: a model given an empty text would make one up.
+    if post_process && !final_text.trim().is_empty() {
         if let Some(mode_id) = mode_id_override {
             // Smart mode path: branch on kind.
             match resolve_mode_prompt(&settings, mode_id) {
