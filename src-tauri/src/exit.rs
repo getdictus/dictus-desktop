@@ -13,9 +13,15 @@ const EXIT_MAX_WAIT: Duration = Duration::from_secs(2);
 
 pub static PENDING_SAVES: PendingSaves = PendingSaves::new();
 
-/// Counts the committed dictations that are not in History yet.
+struct Admission {
+    count: usize,
+    /// The app is exiting: no new commit.
+    closed: bool,
+}
+
+/// Admits the dictations that may commit, and counts those not in History yet.
 pub struct PendingSaves {
-    count: Mutex<usize>,
+    state: Mutex<Admission>,
     done: Condvar,
 }
 
@@ -23,41 +29,57 @@ pub struct PendingSaves {
 pub struct PendingSave<'a>(&'a PendingSaves);
 
 impl PendingSaves {
-    const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
-            count: Mutex::new(0),
+            state: Mutex::new(Admission {
+                count: 0,
+                closed: false,
+            }),
             done: Condvar::new(),
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, usize> {
-        self.count.lock().unwrap_or_else(|e| e.into_inner())
+    fn lock(&self) -> MutexGuard<'_, Admission> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Call before the commit, on the thread that commits: an exit right after
-    /// it then finds the save, wherever it runs.
-    pub fn begin(&self) -> PendingSave<'_> {
-        *self.lock() += 1;
-        PendingSave(self)
+    /// it then finds the save, wherever it runs. `None` once the exit has begun:
+    /// the dictation must not commit.
+    pub fn begin(&self) -> Option<PendingSave<'_>> {
+        let mut state = self.lock();
+        if state.closed {
+            return None;
+        }
+        state.count += 1;
+        Some(PendingSave(self))
+    }
+
+    fn close(&self) {
+        self.lock().closed = false;
+    }
+
+    pub(crate) fn reopen(&self) {
+        self.lock().closed = false;
     }
 
     fn wait(&self, max: Duration) -> bool {
-        let (count, _) = self
+        let (state, _) = self
             .done
-            .wait_timeout_while(self.lock(), max, |count| *count > 0)
+            .wait_timeout_while(self.lock(), max, |state| state.count > 0)
             .unwrap_or_else(|e| e.into_inner());
-        *count == 0
+        state.count == 0
     }
 }
 
 impl Drop for PendingSave<'_> {
     fn drop(&mut self) {
-        *self.0.lock() -= 1;
+        self.0.lock().count -= 1;
         self.0.done.notify_all();
     }
 }
 
-/// Call last before the process ends. Runs on the main thread: nothing it waits
+/// Call last before the process ends; a second call changes nothing. Runs on the main thread: nothing it waits
 /// for may need that thread.
 pub fn prepare(app: &AppHandle) {
     let Some(rm) = app.try_state::<Arc<AudioRecordingManager>>() else {
@@ -70,14 +92,16 @@ pub fn prepare(app: &AppHandle) {
 
 /// Undoes [`prepare`] when the app keeps running after all.
 pub fn resume(app: &AppHandle) {
+    PENDING_SAVES.reopen();
     if let Some(rm) = app.try_state::<Arc<AudioRecordingManager>>() {
         rm.system_mute().reopen();
     }
 }
 
 /// `false` if something is still running after `max`.
-fn drain(mute: &SystemMute, saves: &PendingSaves, max: Duration) -> bool {
+pub(crate) fn drain(mute: &SystemMute, saves: &PendingSaves, max: Duration) -> bool {
     let deadline = Instant::now() + max;
+    saves.close();
     mute.close();
     let saved = saves.wait(max);
     let unmuted = mute.wait_unmuted(deadline.saturating_duration_since(Instant::now()));
@@ -129,10 +153,9 @@ mod tests {
         assert!(drain(&mute, &saves, LONG));
         assert_eq!(ran.try_iter().collect::<Vec<_>>(), [false]);
 
-        // The update did not install: dictations mute again.
+        // The update did not install: the dictation that asked meanwhile mutes.
         mute.reopen();
-        mute.set(true);
-        assert!(ran.recv().unwrap());
+        assert_eq!(ran.recv_timeout(LONG), Ok(true));
     }
 
     /// #143 review: quit right after a paste, its WAV published but its row not
@@ -148,7 +171,7 @@ mod tests {
         let (published_tx, published) = mpsc::channel();
         let (go_on, held) = mpsc::channel::<()>();
         std::thread::scope(|s| {
-            let saving = saves.begin();
+            let saving = saves.begin().unwrap();
             s.spawn(move || {
                 let _saving = saving;
                 std::fs::write(wav, b"RIFFfake").unwrap();

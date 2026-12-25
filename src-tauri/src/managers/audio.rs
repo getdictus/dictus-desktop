@@ -501,7 +501,8 @@ impl AudioRecordingManager {
     /// Cancel any ongoing recording without returning audio samples
     pub fn cancel_recording(&self) {
         let on_mute = |m| self.system_mute.set(m);
-        self.lifecycle.cancel(on_mute, || {
+        let withdraw = || self.system_mute.withdraw();
+        self.lifecycle.cancel(on_mute, withdraw, || {
             let _ = self.stop_recorder(); // Discard the samples
 
             *self.is_recording.lock().unwrap() = false;
@@ -520,12 +521,19 @@ impl AudioRecordingManager {
 
 struct MuteTarget {
     /// What the dictations ask for now.
-    wanted: bool,
+    requested: bool,
     /// What the last finished command left.
     applied: bool,
-    running: bool,
-    /// The app is exiting: no new mute.
+    /// The command running now.
+    running: Option<bool>,
+    /// The app is exiting: nothing stays muted, whatever is asked for.
     closed: bool,
+}
+
+impl MuteTarget {
+    fn wanted(&self) -> bool {
+        self.requested && !self.closed
+    }
 }
 
 /// Brings the system audio to the last state asked for, on its own thread: the
@@ -543,9 +551,9 @@ pub(crate) struct SystemMute {
 impl SystemMute {
     pub(crate) fn new(run: impl Fn(bool) + Send + 'static) -> Self {
         let target = MuteTarget {
-            wanted: false,
+            requested: false,
             applied: false,
-            running: false,
+            running: None,
             closed: false,
         };
         let mute = Self {
@@ -557,15 +565,16 @@ impl SystemMute {
                 let mut target = worker
                     .shared
                     .1
-                    .wait_while(worker.lock(), |t| t.wanted == t.applied)
+                    .wait_while(worker.lock(), |t| t.wanted() == t.applied)
                     .unwrap_or_else(|e| e.into_inner());
-                target.running = true;
-                target.wanted
+                let next = target.wanted();
+                target.running = Some(next);
+                next
             };
             run(next);
             worker.update(|t| {
                 t.applied = next;
-                t.running = false;
+                t.running = None;
             });
         });
         mute
@@ -581,25 +590,31 @@ impl SystemMute {
     }
 
     pub(crate) fn set(&self, mute: bool) {
-        self.update(|t| t.wanted = mute && !t.closed);
+        self.update(|t| t.requested = mute && !t.closed);
     }
 
-    /// Before an exit: unmutes, and ignores every later mute.
+    /// Drops a mute asked for but not started. One that is running or applied
+    /// stays until [`set`](Self::set) undoes it.
+    pub(crate) fn withdraw(&self) {
+        self.update(|_| {});
+    }
+
+    /// Before an exit: unmutes, and starts no new mute.
     pub(crate) fn close(&self) {
         self.update(|t| {
             t.closed = true;
-            t.wanted = false;
+            t.requested = false;
         });
     }
 
-    /// The exit did not happen.
+    /// The exit did not happen: a dictation still recording is muted again.
     pub(crate) fn reopen(&self) {
         self.update(|t| t.closed = false);
     }
 
     /// Waits until the system audio is not muted, at most `max`.
     pub(crate) fn wait_unmuted(&self, max: Duration) -> bool {
-        let muted = |t: &mut MuteTarget| t.running || t.applied;
+        let muted = |t: &mut MuteTarget| t.running.is_some() || t.applied;
         let (mut target, _) = self
             .shared
             .1
@@ -730,13 +745,20 @@ impl RecordingLifecycle {
 
     /// Disarms any active/pending mute session *before* publishing Idle or
     /// running `stop_recorder`, so a sleeping start-sound worker waking up
-    /// during recorder shutdown can never apply mute after cancellation. System
+    /// during recorder shutdown can never apply mute after cancellation;
+    /// `withdraw_mute` drops the one it asked for if it has not started. System
     /// audio comes back only *after* `stop_recorder`, so the microphone never
     /// captures it.
-    pub(crate) fn cancel(&self, on_mute: impl Fn(bool), stop_recorder: impl FnOnce()) {
+    pub(crate) fn cancel(
+        &self,
+        on_mute: impl Fn(bool),
+        withdraw_mute: impl FnOnce(),
+        stop_recorder: impl FnOnce(),
+    ) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         self.apply_mute(&on_mute, |m| {
             m.disarm();
+            withdraw_mute();
             None
         });
 
@@ -1066,6 +1088,7 @@ mod mute_tests {
             std::thread::spawn(move || {
                 lifecycle.cancel(
                     |m| mute_calls.lock().unwrap().push(m),
+                    || {},
                     || {
                         entered_stop_tx.send(()).unwrap();
                         release_stop_rx.recv().unwrap();
@@ -1114,12 +1137,16 @@ mod mute_tests {
         lifecycle
             .try_start("transcribe", mute, on_mute, || Ok(()))
             .unwrap();
-        lifecycle.cancel(on_mute, || {
-            assert!(!lifecycle.is_recording());
-            // A start sound waking up now must not mute again.
-            lifecycle.finish_start_sound(1, on_mute);
-            steps.lock().unwrap().push("capture stopped");
-        });
+        lifecycle.cancel(
+            on_mute,
+            || {},
+            || {
+                assert!(!lifecycle.is_recording());
+                // A start sound waking up now must not mute again.
+                lifecycle.finish_start_sound(1, on_mute);
+                steps.lock().unwrap().push("capture stopped");
+            },
+        );
         assert_eq!(
             *steps.lock().unwrap(),
             ["mute", "capture stopped", "unmute"]
@@ -1163,7 +1190,11 @@ mod mute_tests {
                     .unwrap();
                 started_tx.send(()).unwrap();
                 resume.recv().unwrap();
-                lifecycle.cancel(|m| queue.set(m), || stopped_tx.send(()).unwrap());
+                lifecycle.cancel(
+                    |m| queue.set(m),
+                    || queue.withdraw(),
+                    || stopped_tx.send(()).unwrap(),
+                );
             })
         };
         let sound = wait_for_sound.then(|| {
@@ -1236,12 +1267,12 @@ mod mute_tests {
         lifecycle.finish_start_sound(1, set);
         assert!(began.recv().unwrap());
         go_on.send(()).unwrap();
-        lifecycle.cancel(set, || {});
+        lifecycle.cancel(set, || mute.withdraw(), || {});
         assert!(!began.recv().unwrap(), "the unmute of A, now stuck");
 
         start(2);
         lifecycle.finish_start_sound(2, set);
-        lifecycle.cancel(set, || {});
+        lifecycle.cancel(set, || mute.withdraw(), || {});
         start(3);
         drop(go_on);
         assert!(mute.wait_unmuted(std::time::Duration::from_secs(5)));
@@ -1262,7 +1293,7 @@ mod mute_tests {
             .unwrap();
         lifecycle.finish_start_sound(2, set);
         assert!(began.recv().unwrap(), "the mute of B, now stuck");
-        lifecycle.cancel(set, || {});
+        lifecycle.cancel(set, || mute.withdraw(), || {});
         lifecycle
             .try_start("transcribe", session(3), set, || Ok(()))
             .unwrap();
@@ -1270,5 +1301,111 @@ mod mute_tests {
         drop(go_on);
         assert!(mute.wait_unmuted(std::time::Duration::from_secs(5)));
         assert_eq!(began.try_iter().collect::<Vec<_>>(), [false]);
+    }
+
+    /// Waits until no command is running or due.
+    fn settle(mute: &super::SystemMute) {
+        drop(
+            mute.shared
+                .1
+                .wait_while(mute.lock(), |t| {
+                    t.running.is_some() || t.wanted() != t.applied
+                })
+                .unwrap(),
+        );
+    }
+
+    // #143 review: B asks for its mute while the unmute of A is stuck, then B is
+    // cancelled. The unmute ends while the capture of B is still stopping.
+    #[test]
+    fn mute_not_started_yet_is_withdrawn_by_the_cancel() {
+        let (mute, began, go_on) = held_backend();
+        let set = |m| mute.set(m);
+        let withdraw = || mute.withdraw();
+        let lifecycle = super::RecordingLifecycle::new();
+        let start = |id| {
+            lifecycle
+                .try_start("transcribe", session(id), set, || Ok(()))
+                .unwrap();
+            lifecycle.finish_start_sound(id, set);
+        };
+        start(1);
+        assert!(began.recv().unwrap());
+        go_on.send(()).unwrap();
+        lifecycle.cancel(set, withdraw, || {});
+        assert!(!began.recv().unwrap(), "the unmute of A, now stuck");
+
+        start(2);
+        lifecycle.cancel(set, withdraw, || {
+            drop(go_on);
+            settle(&mute);
+            assert_eq!(began.try_iter().collect::<Vec<_>>(), [] as [bool; 0]);
+        });
+        settle(&mute);
+        assert_eq!(began.try_iter().collect::<Vec<_>>(), [] as [bool; 0]);
+    }
+
+    // The same, but its mute is running or applied: it stays until the capture
+    // has stopped.
+    #[test]
+    fn mute_already_started_is_undone_only_once_the_capture_stopped() {
+        for applied in [false, true] {
+            let (mute, began, go_on) = held_backend();
+            let set = |m| mute.set(m);
+            let lifecycle = super::RecordingLifecycle::new();
+            lifecycle
+                .try_start("transcribe", session(1), set, || Ok(()))
+                .unwrap();
+            lifecycle.finish_start_sound(1, set);
+            assert!(began.recv().unwrap());
+            if applied {
+                go_on.send(()).unwrap();
+                settle(&mute);
+            }
+            lifecycle.cancel(
+                set,
+                || mute.withdraw(),
+                || {
+                    drop(go_on);
+                    settle(&mute);
+                    assert_eq!(began.try_iter().collect::<Vec<_>>(), [] as [bool; 0]);
+                },
+            );
+            settle(&mute);
+            assert_eq!(began.try_iter().collect::<Vec<_>>(), [false]);
+        }
+    }
+
+    // #143 review: an update that does not install while a dictation is muted.
+    // It is muted again, unless it ended meanwhile.
+    fn commands_after_an_aborted_exit(ended_meanwhile: bool) -> Vec<bool> {
+        let (mute, began, go_on) = held_backend();
+        drop(go_on);
+        let set = |m| mute.set(m);
+        let lifecycle = super::RecordingLifecycle::new();
+        lifecycle
+            .try_start("transcribe", session(1), set, || Ok(()))
+            .unwrap();
+        lifecycle.finish_start_sound(1, set);
+        settle(&mute);
+        mute.close();
+        settle(&mute);
+        assert_eq!(began.try_iter().collect::<Vec<_>>(), [true, false]);
+        if ended_meanwhile {
+            lifecycle.cancel(set, || mute.withdraw(), || {});
+        }
+        mute.reopen();
+        settle(&mute);
+        began.try_iter().collect()
+    }
+
+    #[test]
+    fn aborted_exit_mutes_again_a_dictation_still_recording() {
+        assert_eq!(commands_after_an_aborted_exit(false), [true]);
+    }
+
+    #[test]
+    fn aborted_exit_mutes_nothing_once_the_dictation_ended() {
+        assert_eq!(commands_after_an_aborted_exit(true), [] as [bool; 0]);
     }
 }

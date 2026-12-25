@@ -4,7 +4,7 @@ use crate::audio_feedback::{self, play_feedback_sound, SoundType};
 use crate::audio_toolkit::{
     is_microphone_access_denied, is_no_input_device_error, CapturedAudio, EmptyCapture,
 };
-use crate::exit::{PendingSave, PENDING_SAVES};
+use crate::exit::{PendingSave, PendingSaves, PENDING_SAVES};
 use crate::managers::audio::{AudioRecordingManager, MuteSessionConfig, UNMUTE_MAX_WAIT};
 use crate::managers::history::HistoryManager;
 use crate::managers::transcription::TranscriptionManager;
@@ -275,8 +275,8 @@ enum EndSound {
 }
 
 /// Pastes, then plays the end sound if text was inserted. If the system audio is
-/// still muted, only the sound waits, on its own thread, and it is dropped once a
-/// new dictation has started. `play` returns whether a sound was queued.
+/// still muted, only the sound waits, on its own thread. Either way it is dropped
+/// once a new dictation has started. `play` returns whether a sound was queued.
 fn paste_then_end_sound(
     paste: impl FnOnce() -> Result<utils::PasteReport, String>,
     wait_unmuted: impl Fn(Duration) -> bool + Send + 'static,
@@ -329,6 +329,39 @@ fn commit_or_discard_with<T>(
         on_discard(payload);
         false
     }
+}
+
+/// [`commit_or_discard_with`], unless the app is exiting: then nothing may commit
+/// any more, `payload` goes to `on_discard`, and `on_refused` brings the UI back
+/// to idle, which a cancel would have done.
+fn commit_unless_exiting<'a, T>(
+    saves: &'a PendingSaves,
+    token: &CancelToken,
+    payload: T,
+    on_commit: impl FnOnce(T, PendingSave<'a>),
+    on_discard: impl FnOnce(T),
+    on_refused: impl FnOnce(),
+) -> bool {
+    let Some(saving) = saves.begin() else {
+        on_discard(payload);
+        on_refused();
+        return false;
+    };
+    commit_or_discard_with(token, payload, |p| on_commit(p, saving), on_discard)
+}
+
+/// Brings the UI back to idle after a commit refused because the app is exiting:
+/// it may go on running if an update does not install. On its own thread, since
+/// the tray icon waits for the main thread, which the exit keeps busy.
+fn reset_ui_after_refusal(app: &AppHandle, session: u64) {
+    debug!("Dictation discarded: the app is exiting");
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if RECORDING_SESSION.load(Ordering::SeqCst) == session {
+            utils::hide_recording_overlay(&app);
+            change_tray_icon(&app, TrayIconState::Idle);
+        }
+    });
 }
 
 /// Dispatches `payload` to the paste executor (`dispatch`). If `dispatch`
@@ -1461,11 +1494,11 @@ fn spawn_transcription_task(
                         };
 
                         if processed.final_text.is_empty() {
-                            let saving = PENDING_SAVES.begin();
-                            commit_or_discard_with(
+                            commit_unless_exiting(
+                                &PENDING_SAVES,
                                 &cancel,
                                 pending_history,
-                                |history| {
+                                |history, saving| {
                                     history.save(saving);
                                     match empty_notice {
                                         Some((error_type, overlay_error)) => {
@@ -1490,6 +1523,7 @@ fn spawn_transcription_task(
                                     debug!("Dictation cancelled before committing empty result; discarding recording");
                                     history.discard();
                                 },
+                                || reset_ui_after_refusal(&ah, session),
                             );
                         } else {
                             struct PendingPaste {
@@ -1534,11 +1568,11 @@ fn spawn_transcription_task(
                                         final_text,
                                         post_process_failed,
                                     } = pending;
-                                    let saving = PENDING_SAVES.begin();
-                                    commit_or_discard_with(
+                                    commit_unless_exiting(
+                                        &PENDING_SAVES,
                                         &cancel,
                                         history,
-                                        |history| {
+                                        |history, saving| {
                                             // Persist History off the UI/paste thread once
                                             // commit wins (even if paste itself fails, so
                                             // the user never loses their dictated text).
@@ -1644,6 +1678,7 @@ fn spawn_transcription_task(
                                             debug!("Dictation cancelled before paste; discarding recording");
                                             history.discard();
                                         },
+                                        || reset_ui_after_refusal(&ah_for_job, session),
                                     );
                                 },
                                 move |pending, err| {
@@ -1654,11 +1689,11 @@ fn spawn_transcription_task(
                                     let PendingPaste {
                                         cancel, history, ..
                                     } = pending;
-                                    let saving = PENDING_SAVES.begin();
-                                    commit_or_discard_with(
+                                    commit_unless_exiting(
+                                        &PENDING_SAVES,
                                         &cancel,
                                         history,
-                                        |history| {
+                                        |history, saving| {
                                             history.save(saving);
                                             let _ = ah_for_fallback.emit("paste-error", ());
                                             if RECORDING_SESSION.load(Ordering::SeqCst) == session {
@@ -1673,6 +1708,7 @@ fn spawn_transcription_task(
                                             debug!("Dictation cancelled after paste dispatch failure; discarding recording");
                                             history.discard();
                                         },
+                                        || reset_ui_after_refusal(&ah_for_fallback, session),
                                     );
                                 },
                             );
@@ -1688,11 +1724,11 @@ fn spawn_transcription_task(
                             post_process_prompt: None,
                             sample_count,
                         };
-                        let saving = PENDING_SAVES.begin();
-                        commit_or_discard_with(
+                        commit_unless_exiting(
+                            &PENDING_SAVES,
                             &cancel,
                             pending_history,
-                            |history| {
+                            |history, saving| {
                                 error!(
                                     "Transcription failed after {:?} ({} samples): {}",
                                     transcription_time.elapsed(),
@@ -1710,6 +1746,7 @@ fn spawn_transcription_task(
                                 debug!("Dictation cancelled after failed transcription; discarding recording");
                                 history.discard();
                             },
+                            || reset_ui_after_refusal(&ah, session),
                         );
                     }
                 }
@@ -2207,6 +2244,80 @@ mod actions_tests {
             || true,
         );
         assert!(matches!(end_sound, EndSound::Queued));
+    }
+
+    // #143 review: the unmute was quicker than the paste, and so was a new press.
+    #[test]
+    fn end_sound_is_dropped_when_a_new_dictation_started_during_the_paste() {
+        let session = Arc::new(AtomicU64::new(1));
+        let current = Arc::clone(&session);
+        let end_sound = paste_then_end_sound(
+            || {
+                session.fetch_add(1, Ordering::SeqCst);
+                paste_report(utils::PasteOutcome::Inserted)
+            },
+            |_| true,
+            move || current.load(Ordering::SeqCst) == 1,
+            || true,
+        );
+        assert!(matches!(end_sound, EndSound::None));
+    }
+
+    // #143 review: the exit found no save to wait for and is waiting for the
+    // unmute when a dictation gets to its commit.
+    #[test]
+    fn dictation_is_discarded_while_the_app_exits() {
+        use crate::exit::drain;
+        use crate::managers::audio::SystemMute;
+        use crate::managers::history::tests::{save_dictation, setup_conn};
+        let (began_tx, began) = std::sync::mpsc::channel();
+        let (go_on, held) = std::sync::mpsc::channel::<()>();
+        let mute = SystemMute::new(move |m| {
+            let _ = began_tx.send(m);
+            if !m {
+                let _ = held.recv();
+            }
+        });
+        mute.set(true);
+        assert!(began.recv().unwrap());
+        let saves = PendingSaves::new();
+        let dir = tempfile::TempDir::new().unwrap();
+        let conn = setup_conn();
+        let commit = |timestamp| {
+            let staged = StagedWav::stage_with(dir.path(), timestamp, |p| {
+                std::fs::write(p, b"RIFFfake").map_err(|e| e.to_string())
+            });
+            let steps = std::cell::RefCell::new(Vec::new());
+            commit_unless_exiting(
+                &saves,
+                &DictationCancel::new().token(),
+                staged,
+                |wav, _saving| {
+                    steps.borrow_mut().push("paste");
+                    wav.publish_and_insert(|name| save_dictation(&conn, name, || Ok(())));
+                },
+                |wav| wav.discard(),
+                || steps.borrow_mut().push("UI idle"),
+            );
+            let rows: i64 = conn
+                .query_row("SELECT COUNT(*) FROM transcription_history", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            (steps.into_inner(), rows, saved_wavs(dir.path()).len())
+        };
+
+        // Twice: `prepare_for_exit`, then `RunEvent::Exit`.
+        for _ in 0..2 {
+            assert!(!drain(&mute, &saves, Duration::ZERO), "unmute still held");
+        }
+        assert_eq!(commit(1_700_000_060), (vec!["UI idle"], 0, 0));
+        drop(go_on);
+        assert!(drain(&mute, &saves, Duration::from_secs(5)));
+
+        // The update did not install.
+        saves.reopen();
+        assert_eq!(commit(1_700_000_061), (vec!["paste"], 1, 1));
     }
 
     fn saved_wavs(dir: &std::path::Path) -> Vec<String> {
