@@ -131,7 +131,7 @@ const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
         return;
       }
 
-      await update.downloadAndInstall((event) => {
+      await update.download((event) => {
         switch (event.event) {
           case "Started":
             downloadedBytesRef.current = 0;
@@ -150,9 +150,13 @@ const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
             break;
         }
       });
+      // On Windows, install() ends the process itself.
+      await commands.prepareForExit();
+      await update.install();
       await relaunch();
     } catch (error) {
       console.error("Failed to install update:", error);
+      await commands.exitAborted();
     } finally {
       setIsInstalling(false);
       setDownloadProgress(0);

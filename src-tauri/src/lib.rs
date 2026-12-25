@@ -570,6 +570,8 @@ pub fn run(cli_args: CliArgs) {
             commands::initialize_enigo,
             commands::initialize_shortcuts,
             commands::simulate_updater_restart,
+            commands::prepare_for_exit,
+            commands::exit_aborted,
             commands::models::get_available_models,
             commands::models::get_model_info,
             commands::models::download_model,
@@ -844,11 +846,14 @@ pub fn run(cli_args: CliArgs) {
             if let tauri::RunEvent::Reopen { .. } = &event {
                 show_main_window(app);
             }
-            // Every quit path ends here: finalize a meeting recording's open files.
+            // Every quit path ends here (a Windows update is the exception, see
+            // `commands::prepare_for_exit`): finalize a meeting recording's open
+            // files, unmute, finish saving to History.
             if let tauri::RunEvent::Exit = &event {
                 if let Some(recorder) = app.try_state::<meeting::MeetingRecorder>() {
                     recorder.stop();
                 }
+                exit::prepare(app);
             }
             let _ = (app, event); // suppress unused warnings on non-macOS
         });

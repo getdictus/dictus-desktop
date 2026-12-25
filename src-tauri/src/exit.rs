@@ -4,7 +4,7 @@
 use crate::managers::audio::{AudioRecordingManager, SystemMute};
 use log::warn;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 
 /// How long a clean exit waits, for everything together: a mute command can
@@ -68,9 +68,20 @@ pub fn prepare(app: &AppHandle) {
     }
 }
 
+/// Undoes [`prepare`] when the app keeps running after all.
+pub fn resume(app: &AppHandle) {
+    if let Some(rm) = app.try_state::<Arc<AudioRecordingManager>>() {
+        rm.system_mute().reopen();
+    }
+}
+
 /// `false` if something is still running after `max`.
-fn drain(_mute: &SystemMute, _saves: &PendingSaves, _max: Duration) -> bool {
-    true
+fn drain(mute: &SystemMute, saves: &PendingSaves, max: Duration) -> bool {
+    let deadline = Instant::now() + max;
+    mute.close();
+    let saved = saves.wait(max);
+    let unmuted = mute.wait_unmuted(deadline.saturating_duration_since(Instant::now()));
+    saved && unmuted
 }
 
 #[cfg(test)]
@@ -117,6 +128,11 @@ mod tests {
         mute.set(true);
         assert!(drain(&mute, &saves, LONG));
         assert_eq!(ran.try_iter().collect::<Vec<_>>(), [false]);
+
+        // The update did not install: dictations mute again.
+        mute.reopen();
+        mute.set(true);
+        assert!(ran.recv().unwrap());
     }
 
     /// #143 review: quit right after a paste, its WAV published but its row not

@@ -190,8 +190,9 @@ pub fn initialize_shortcuts(app: AppHandle) -> Result<(), String> {
 
 /// Simulate the post-auto-update relaunch path (SHUT-03).
 ///
-/// Calls `AppHandle::restart()` — the same entrypoint
-/// `tauri-plugin-updater` invokes after applying an update. Used to
+/// Calls `AppHandle::request_restart()` — the same entrypoint as the
+/// `relaunch()` that follows an update (`restart()` on the main thread would
+/// skip `RunEvent::Exit`). Used to
 /// manually verify that the clean-shutdown fix (SHUT-02) also covers
 /// the restart path, without cutting a throwaway test release.
 ///
@@ -203,6 +204,22 @@ pub fn initialize_shortcuts(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 #[specta::specta]
 pub fn simulate_updater_restart(app: AppHandle) {
-    log::info!("SHUT-03: simulating updater restart via AppHandle::restart()");
-    app.restart();
+    log::info!("SHUT-03: simulating updater restart via AppHandle::request_restart()");
+    app.request_restart();
+}
+
+/// Call right before installing an update: on Windows the installer ends the
+/// process itself, without `RunEvent::Exit`. If the app keeps running, call
+/// `exit_aborted`.
+#[tauri::command]
+#[specta::specta]
+pub async fn prepare_for_exit(app: AppHandle) {
+    let _ = tauri::async_runtime::spawn_blocking(move || crate::exit::prepare(&app)).await;
+}
+
+/// The exit announced by `prepare_for_exit` did not happen.
+#[tauri::command]
+#[specta::specta]
+pub fn exit_aborted(app: AppHandle) {
+    crate::exit::resume(&app);
 }
