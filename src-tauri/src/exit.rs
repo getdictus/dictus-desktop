@@ -56,7 +56,7 @@ impl PendingSaves {
     }
 
     fn close(&self) {
-        self.lock().closed = false;
+        self.lock().closed = true;
     }
 
     pub(crate) fn reopen(&self) {
