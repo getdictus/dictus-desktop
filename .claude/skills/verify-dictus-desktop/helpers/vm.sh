@@ -2,21 +2,29 @@
 # Tier 2: the Windows VM dictus-win (libvirt, 4 GB) on this Linux host. Never the domain `windows`.
 #   vm.sh start [snapshot]   new tier-2 run, run lock + watchdog, revert to <snapshot> (default
 #                            clean-no-vcredist), start, wait for guest-ping (max 10 min). Ends: VM READY
-#   vm.sh fetch <pr> [run]   download the Windows x64 installer of the latest successful
-#                            pr-test-build.yml run for <pr> (or of workflow run <run>) into the run's
-#                            scratch dir. Ends: INSTALLER <file>
+#   vm.sh fetch <pr> <run-id>
+#                            download the Windows x64 installer of <pr> built by that pr-test-build.yml
+#                            run into the run's scratch dir. Never tries another run: fails if the
+#                            Windows x64 job of this one did not succeed or left no such artifact.
+#                            Any fetch, even refused, drops the previous installer and stops our HTTP
+#                            server: run serve again. Ends: INSTALLER <file>
 #   vm.sh fetch-release <release-id> [nsis|msi]
 #                            download the Windows x64 installer (default NSIS) of a release, drafts
 #                            included, by asset id through the API into the same dir. Ends: INSTALLER <file>
-#   vm.sh serve              serve that dir over HTTP on 192.168.122.1 only. Ends: SERVING <url>
-#   vm.sh install            NSIS: silent per-user install as user dictus (scheduled task), wait for the
-#                            task to finish with result 0. MSI: per-machine msiexec /qn as SYSTEM.
+#   vm.sh serve              serve that dir over HTTP on 192.168.122.1 only, in place of our previous
+#                            server. Ends: SERVING <url>
+#   vm.sh install            download in the guest, compare its sha256 with INSTALLER, stop a running
+#                            Dictus, then install. NSIS: silent per-user install as user dictus
+#                            (scheduled task), wait for the task to finish with result 0. MSI:
+#                            per-machine msiexec /qn as SYSTEM.
 #                            Ends: INSTALLED <dictus.exe>
 #   vm.sh launch             as user dictus: start Dictus, wait 30 s, list its process. Ends: RUNNING pid=…
 #                            or an error with the launch task's state and result
 #   vm.sh app '<args>'       as user dictus: run the installed dictus.exe with <args> (e.g.
 #                            --toggle-transcription, handed to the running instance). Ends: APP <args>
 #   vm.sh ps '<powershell>'  run PowerShell in the guest as SYSTEM (vm-exec.py)
+# fetch, fetch-release, serve and install of one session never overlap: one started while another runs
+# is refused (lock vm-cmd.lock in the run dir).
 # Screenshot: shot.sh <name> (virsh screenshot of the whole VM screen). Teardown: cleanup.sh
 # (destroy + revert to clean-no-vcredist, stop the HTTP server, delete the installers, release the run lock).
 # The VM takes the same run lock as tier 1 (DICTUS_RUN_LOCK), never the shared build lock.
@@ -35,7 +43,9 @@ gexec() { "$DICTUS_HELPERS/vm-exec.py" "$DICTUS_VM" "$@"; }
 # SYSTEM, has no desktop, and a silent per-user NSIS install as SYSTEM lands in the system profile.
 as_user() {
   local name="$1" exe="$2" args="${3:+ -Argument '$3'}"
-  gexec "\$a = New-ScheduledTaskAction -Execute '$exe'$args;
+  # Stop: after a failed Register, Start would run the previous task of that name.
+  gexec "\$ErrorActionPreference = 'Stop';
+\$a = New-ScheduledTaskAction -Execute '$exe'$args;
 \$p = New-ScheduledTaskPrincipal -UserId '$TASK_USER' -LogonType Interactive;
 Register-ScheduledTask -TaskName '$name' -Action \$a -Principal \$p -Force | Out-Null;
 Start-ScheduledTask -TaskName '$name'; 'started $name'" 60
@@ -45,6 +55,38 @@ Start-ScheduledTask -TaskName '$name'; 'started $name'" 60
 task_state() {
   gexec "\$t = Get-ScheduledTask -TaskName '$1'; '{0} 0x{1:X8}' -f \$t.State, (\$t | Get-ScheduledTaskInfo).LastTaskResult" 60 |
     tr -d '\r' | grep -E '^[A-Za-z]+ 0x[0-9A-F]{8}' | tail -1 || true
+}
+
+# One fetch, fetch-release, serve or install at a time per session, so that none changes the installer
+# under another. A command never waits: it could resume after cleanup.sh. Held on fd 9
+# until the command ends, by its child processes too. Neither the run lock nor the build lock.
+lock_session() {
+  exec 9> "$1/vm-cmd.lock"
+  flock -n 9 || die "another vm.sh command of this session is still running: wait for it to end, then retry"
+}
+
+# Stop the HTTP server of this run, and only it: checked by pid and start time.
+stop_server() {
+  local ref; ref="$(ledger_get "$1" HTTP)"
+  [ -n "$ref" ] || return 0
+  if ref_alive "$ref"; then kill -TERM "${ref%%:*}" || true; fi
+  for _ in $(seq 20); do ref_alive "$ref" || break; sleep 0.25; done
+  if ref_alive "$ref"; then die "our HTTP server (pid ${ref%%:*}) does not stop"; fi
+  ledger_set "$1" HTTP ""
+}
+
+# Every fetch starts here: no installer, no server left from the previous one, even if it is refused.
+forget_installer() {
+  ledger_set "$1" INSTALLER ""
+  stop_server "$1"
+}
+
+# A new empty dir per fetch, under the scratch dir that cleanup.sh deletes.
+new_installer_dir() {
+  local scratch; scratch="$(ledger_get "$1" SCRATCH)"
+  [ -n "$scratch" ] && [ -d "$scratch" ] || die "no scratch dir in $1/run.env"
+  mkdir -p "$scratch/installers"
+  mktemp -d "$scratch/installers/XXXXXX"
 }
 
 case "$cmd" in
@@ -67,17 +109,25 @@ case "$cmd" in
     echo "VM READY run=$run snapshot=$snap boot=$(($(date +%s) - t0))s"
     ;;
   fetch)
-    pr="${1:?usage: vm.sh fetch <pr> [run]}"
     run="$(resolve_run)" || die "no run: vm.sh start first"
+    lock_session "$run"
+    forget_installer "$run"
+    pr="${1:?usage: vm.sh fetch <pr> <run-id>}"
+    id="${2:-}"
+    [[ "$id" =~ ^[0-9]+$ ]] || die "usage: vm.sh fetch <pr> <run-id>. The run id is the number at the end of the link in the 'Test Build Ready' comment on PR #$pr, or in the /actions/runs/<id> URL of the PR Test Build run in the Actions tab"
     name="handy-pr-$pr-x86_64-pc-windows-msvc"
-    id=""
-    for r in ${2:-} $(gh run list -R getdictus/dictus-desktop --workflow pr-test-build.yml --status success -L 30 --json databaseId --jq '.[].databaseId'); do
-      gh api "repos/getdictus/dictus-desktop/actions/runs/$r/artifacts" --jq '.artifacts[] | select(.expired | not) | .name' | grep -qx "$name" && { id="$r"; break; }
-    done
-    [ -n "$id" ] || die "no successful pr-test-build.yml run with artifact $name: dispatch the workflow for PR #$pr first"
-    dir="$(ledger_get "$run" SCRATCH)/installers"
-    mkdir -p "$dir"
-    gh run download "$id" -R getdictus/dictus-desktop -n "$name" -D "$dir"
+    workflow="$(gh api "repos/$REPO/actions/runs/$id" --jq .path)" || die "workflow run $id not readable"
+    [ "$workflow" = ".github/workflows/pr-test-build.yml" ] || die "workflow run $id is not a pr-test-build.yml run: $workflow"
+    # The Windows x64 job, not the whole run: another platform or the PR comment may have failed.
+    job="$(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" --paginate \
+      --jq '.jobs[] | select(.name == "build-test (windows-latest, x86_64-pc-windows-msvc) / build") | "\(.status) \(.conclusion)"')" ||
+      die "jobs of workflow run $id not readable"
+    [ "$job" = "completed success" ] || die "workflow run $id has no successful Windows x64 job: ${job:-no such job}. Nothing downloaded"
+    found="$(gh api "repos/$REPO/actions/runs/$id/artifacts?name=$name" --jq '[.artifacts[] | select(.expired | not)] | length')" ||
+      die "artifacts of workflow run $id not readable"
+    [ "$found" -gt 0 ] || die "workflow run $id has no artifact $name (other PR, or expired). Nothing downloaded"
+    dir="$(new_installer_dir "$run")"
+    gh run download "$id" -R "$REPO" -n "$name" -D "$dir"
     exe="$(find "$dir" -name '*-setup.exe' | head -1)"
     [ -n "$exe" ] || die "no *-setup.exe in $name"
     ledger_set "$run" INSTALLER "$exe"
@@ -85,20 +135,21 @@ case "$cmd" in
     echo "INSTALLER $exe (workflow run $id)"
     ;;
   fetch-release)
+    run="$(resolve_run)" || die "no run: vm.sh start first"
+    lock_session "$run"
+    forget_installer "$run"
     rel="${1:?usage: vm.sh fetch-release <release-id> [nsis|msi]}"
     case "${2:-nsis}" in
       nsis) re='_x64-setup\.exe$' ;;
       msi) re='_x64_.*\.msi$' ;;
       *) die "installer type is nsis or msi, not $2" ;;
     esac
-    run="$(resolve_run)" || die "no run: vm.sh start first"
     assets="$(gh api "repos/$REPO/releases/$rel/assets" --paginate --jq '.[] | "\(.id) \(.size) \(.name)"')" ||
       die "release $rel not readable: check the id (gh api repos/$REPO/releases)"
     match="$(awk -v re="$re" '$3 ~ re' <<< "$assets")"
     [ "$(grep -c . <<< "$match")" = 1 ] || die "expected one asset matching $re in release $rel, found: ${match:-none}"
     read -r aid size name <<< "$match"
-    dir="$(ledger_get "$run" SCRATCH)/installers"
-    mkdir -p "$dir"
+    dir="$(new_installer_dir "$run")"
     gh api -H 'Accept: application/octet-stream' "repos/$REPO/releases/assets/$aid" > "$dir/$name"
     [ "$(stat -c %s "$dir/$name")" = "$size" ] || die "$name: got $(stat -c %s "$dir/$name") bytes, the API says $size"
     ledger_set "$run" INSTALLER "$dir/$name"
@@ -107,19 +158,36 @@ case "$cmd" in
     ;;
   serve)
     run="$(resolve_run)" || die "no run: vm.sh start first"
+    lock_session "$run"
     exe="$(ledger_get "$run" INSTALLER)"; [ -n "$exe" ] || die "vm.sh fetch first"
+    stop_server "$run"
     setsid python3 -I -m http.server "$PORT" --bind "$DICTUS_HTTP_HOST" --directory "$(dirname "$exe")" \
-      < /dev/null > "$run/http.log" 2>&1 &
+      < /dev/null > "$run/http.log" 2>&1 9>&- &
     ledger_set "$run" HTTP "$(pid_ref $!)"
     sleep 1
+    url="http://$DICTUS_HTTP_HOST:$PORT/$(basename "$exe")"
     ref_alive "$(ledger_get "$run" HTTP)" || die "HTTP server did not start: see $run/http.log"
-    echo "SERVING http://$DICTUS_HTTP_HOST:$PORT/$(basename "$exe")"
+    curl -fsS --noproxy '*' --retry 5 --retry-connrefused --retry-delay 1 "$url" | cmp -s - "$exe" ||
+      die "$url does not serve $exe: see $run/http.log"
+    echo "SERVING $url"
     ;;
   install)
     run="$(resolve_run)" || die "no run"
-    file="$(basename "$(ledger_get "$run" INSTALLER)")"; [ -n "$file" ] || die "vm.sh fetch or fetch-release first"
-    guest="C:\\Users\\Public\\$file"
-    gexec "Invoke-WebRequest -UseBasicParsing 'http://$DICTUS_HTTP_HOST:$PORT/$file' -OutFile '$guest'; (Get-Item '$guest').Length" 300
+    lock_session "$run"
+    ledger_set "$run" APP_EXE "" # a failed install must not leave the previous app to launch
+    : > "$run/vm-install.txt"
+    installer="$(ledger_get "$run" INSTALLER)"; [ -n "$installer" ] || die "vm.sh fetch or fetch-release first"
+    file="$(basename "$installer")"
+    # A new path per install: the file whose sha256 is checked is the one that is installed.
+    guest="C:\\Users\\Public\\$(date +%s)-$$-$file"
+    out="$(gexec "\$ErrorActionPreference = 'Stop'; Invoke-WebRequest -UseBasicParsing 'http://$DICTUS_HTTP_HOST:$PORT/$file' -OutFile '$guest'; 'SHA256 ' + (Get-FileHash -Algorithm SHA256 '$guest').Hash; exit 0" 300)" ||
+      die "download in the guest failed (vm.sh serve first?): $out"
+    want="$(sha256sum "$installer" | cut -c1-64)"
+    got="$(tr -d '\r' <<< "$out" | sed -n 's/^SHA256 //p' | tr 'A-F' 'a-f')"
+    [ "$got" = "$want" ] || die "the guest got another file than $installer: sha256 ${got:-none}, expected $want"
+    # Dictus is single-instance: an old one still running would take over the next launch.
+    gexec "\$ErrorActionPreference = 'Stop'; \$p = Get-Process dictus -ErrorAction SilentlyContinue; if (\$p) { \$p | Stop-Process -Force; \$p | Wait-Process -Timeout 30 }; exit 0" 60 > /dev/null ||
+      die "a running dictus.exe does not stop in the guest"
     t0="$(date +%s)"
     case "$file" in
       *.msi)
@@ -160,6 +228,7 @@ case "$cmd" in
   launch)
     run="$(resolve_run)" || die "no run"
     exe="$(ledger_get "$run" APP_EXE)"; [ -n "$exe" ] || die "vm.sh install first"
+    : > "$run/vm-process.txt"
     as_user DictusVerifyLaunch "$exe"
     sleep 30
     out="$(gexec "Get-Process dictus -ErrorAction SilentlyContinue | Select-Object Id,SessionId,MainWindowTitle | Format-Table -HideTableHeaders" 60 || true)"
