@@ -113,6 +113,25 @@ Set `DICTUS_DEV_NO_FOCUS=0` to get the release behaviour back in a dev build. Re
 
 On macOS the window can stay invisible when the current Space is a full-screen app. Open it from the tray when you need it.
 
+## Debug info in dev builds
+
+Dev builds (`[profile.dev]`, also used by `cargo test`) carry reduced debug info, to keep `src-tauri/target` small: file and line numbers for our code, nothing for the Rust dependencies. A `RUST_BACKTRACE=1` trace still shows the file and line of every Dictus frame; some frames inside dependencies and the standard library show only the function name. A debugger shows neither Rust variables nor types. The C++ code is unchanged: whisper.cpp keeps its debug info, llama.cpp never had any.
+
+For a debugger session with full debug info in our code:
+
+```bash
+CARGO_PROFILE_DEV_DEBUG=full bun run tauri dev
+```
+
+With the dependencies too. Cargo has no environment variable for them, and this recompiles all of them:
+
+```bash
+cd src-tauri
+cargo build --config 'profile.dev.debug="full"' --config 'profile.dev.package."*".debug="full"'
+```
+
+Release builds are not affected.
+
 ## Linux Install (from source)
 
 > **Note:** The binary is named `handy` and Tauri bundle filenames use `Handy` — a full rename is planned for V2 (TECH-03).
