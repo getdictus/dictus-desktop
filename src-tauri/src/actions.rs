@@ -142,11 +142,17 @@ impl StagedWav {
     }
 
     /// Publishes the WAV and gives its name to `insert`, which adds the History
-    /// row that owns it.
+    /// row that owns it. `Err` from `insert` means that there is no row: the WAV
+    /// is deleted, since nothing else ever would.
     fn publish_and_insert<T>(self, insert: impl FnOnce(String) -> anyhow::Result<T>) {
+        let dir = self.dir.clone();
         if let Some(file_name) = self.publish() {
+            let path = dir.join(&file_name);
             if let Err(err) = insert(file_name) {
                 error!("Failed to save history entry: {}", err);
+                if let Err(e) = std::fs::remove_file(&path) {
+                    error!("Failed to delete the recording without an entry: {}", e);
+                }
             }
         }
     }
