@@ -7,7 +7,7 @@ REPO_ROOT="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
 DICTUS_HELPERS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # The machine's shared build lock (Andy's Gradle and npm builds take it too): build.sh holds it around
 # each compile command only. The run lock is this skill's own; Gradle never takes it.
-DICTUS_LOCK="${DICTUS_LOCK:-/tmp/dictus-gradle.lock}"
+DICTUS_LOCK="${DICTUS_LOCK:-${HEAVY_LOCK_FILE:-/tmp/dictus-gradle.lock}}"
 DICTUS_RUN_LOCK="${DICTUS_RUN_LOCK:-/tmp/dictus-desktop-run.lock}"
 DICTUS_EVIDENCE_ROOT="${DICTUS_EVIDENCE_ROOT:-/home/pierre/OpenBot/Shared/pilotage/dictus-desktop/preuves/verify-dictus-desktop}"
 DICTUS_IDENTIFIER="${DICTUS_IDENTIFIER:-com.dictus.desktop}"
@@ -60,7 +60,7 @@ app_ref() { local r; r="$(ledger_get "$1" APP_DICTUS)"; [ -n "$r" ] && echo "$r"
 
 # Run lock holder: `flock -o DICTUS_RUN_LOCK sh -c 'touch ready; exec sleep infinity'` in its own process
 # group. Holding the run lock = that group is alive; releasing = killing that group. Never touches other
-# holders. The build lock is never held this way: build.sh takes it with a plain `flock <lock> <command>`.
+# holders. The build lock is never held this way: build.sh takes it through scripts/heavy.sh.
 lock_holders() { lslocks -n -o PID,COMMAND,PATH 2>/dev/null | awk -v p="$1" '$3 == p {print $1, $2}'; }
 lock_describe() {
   local h pid

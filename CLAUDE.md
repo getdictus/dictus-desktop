@@ -222,6 +222,11 @@ Four test tiers, detailed in the skill's `SKILL.md` → Test tiers:
 3. macOS on Pierre's Mac, from a T3 thread on the Mac, for macOS-specific behaviour only, never stealing focus.
 4. Pierre: real voice, transcription quality, feel. Batch test; nothing is merged before his OK.
 
+**Heavy commands:** on the shared Linux machine, run every compile (`cargo build`/`test`/`clippy`, `bun run tauri build`) as `scripts/heavy.sh <command>`, and nothing else through it: no app, VM, dev server or wait.
+It takes `/tmp/dictus-gradle.lock`, waits until enough RAM is available (`HEAVY_MIN_FREE_MB`, 6144), runs the command and returns its exit code.
+Exit code 75: the wait ran out (`HEAVY_WAIT_SECS`, 1800) and the command was not started. Try again later; never delete the lock file or stop its holder.
+Inside `flock /tmp/dictus-gradle.lock …` or another `heavy.sh` it does not wait for itself. On macOS and Windows it only warns and runs the command.
+
 The machine is shared: hold `/tmp/dictus-gradle.lock` only while a compile runs (never while the app or the VM runs), never leave anything running, and never put destructive commands (`rm`, `kill`, `virsh destroy`) inside `bash -c` strings or loops; use the skill's helpers.
 
 **Release gate:** `release.yml` only creates a draft. Nothing is published before the tiers run on the draft's own artifacts and Pierre gives a written OK; see `docs/RUNBOOK-updater-signing.md` §6.

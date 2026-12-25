@@ -49,6 +49,12 @@ curl -o src-tauri/resources/models/silero_vad_v4.onnx https://blob.handy.compute
 
 For detailed platform-specific build setup, see [BUILD.md](BUILD.md).
 
+**Heavy commands on a shared machine:** run every compile (`cargo build`/`test`/`clippy`, `bun run tauri build`) as `scripts/heavy.sh <command>`, and nothing else through it (no app, no dev server).
+
+- It takes `/tmp/dictus-gradle.lock`, waits until enough RAM is available (`HEAVY_MIN_FREE_MB`, 6144), runs the command and returns its exit code.
+- Exit code 75: the wait ran out (`HEAVY_WAIT_SECS`, 1800) and the command was not started. Try again later; never delete the lock file or stop its holder.
+- On macOS and Windows it only prints a warning and runs the command.
+
 ## Architecture Overview
 
 Handy is a cross-platform desktop speech-to-text application built with Tauri 2.x (Rust backend + React/TypeScript frontend).
