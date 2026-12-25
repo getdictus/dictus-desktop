@@ -2,9 +2,10 @@
 #
 # 1. Quick checks (bun.nix sync, flake eval) run on ANY source change
 #    so compilation-breaking edits are caught by flake eval.
-# 2. Full nix build (~30 min) runs when nix packaging files change, on PRs and
-#    on main (list: .github/scripts/nix-full-build-needed.sh), once a week, and
-#    on manual dispatch.
+# 2. Full nix build (~30 min) runs when a file it reads changes, other than
+#    application code, on PRs and on main (list:
+#    .github/scripts/nix-full-build-needed.sh), once a week, and on manual
+#    dispatch.
 #
 # A nix-only compile error coming from application code alone is therefore seen
 # by the weekly build, not by the push. Before a release, dispatch this workflow
@@ -27,6 +28,10 @@ on:
       - ".cargo/**"
       - "bun.lock"
       - "package.json"
+      - "index.html"
+      - "vite.config.ts"
+      - "tsconfig.json"
+      - "tsconfig.node.json"
       - "src-tauri/**"
       - "src/**"
       - ".github/workflows/**"
@@ -40,6 +45,10 @@ on:
       - ".cargo/**"
       - "bun.lock"
       - "package.json"
+      - "index.html"
+      - "vite.config.ts"
+      - "tsconfig.json"
+      - "tsconfig.node.json"
       - "src-tauri/**"
       - "src/**"
       - ".github/workflows/**"
@@ -123,8 +132,8 @@ jobs:
           cat eval_err.log
           exit 1
 
-      # Detect whether nix packaging files changed — if only source code
-      # changed, the quick checks above are sufficient.
+      # Detect whether a build input other than application code changed — if
+      # not, the quick checks above are sufficient.
       # A push is compared to the commit main was on before it, so every commit
       # of the push counts. Skipped on schedule and workflow_dispatch, which
       # always run the full build.

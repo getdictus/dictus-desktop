@@ -11,9 +11,24 @@ set -euo pipefail
 base="$1"
 head="$2"
 
-# What flake.nix reads by name or patches, the cargo config the nix build
-# picks up, and this check itself.
-PATTERN='^(flake\.(nix|lock)$|\.?nix/|\.cargo/|bun\.lock$|package\.json$|src-tauri/(Cargo\.(toml|lock)|tauri\.conf\.json|build\.rs)$|\.github/(workflows/nix-check\.yml|scripts/nix-full-build-needed\.sh)$)'
+# Every tracked file the Linux nix build reads, except the application code in
+# src/ and src-tauri/src/: that code is left to the weekly build on purpose.
+# Each path here must also start nix-check.yml (its two `paths` lists).
+PATTERNS=(
+  # flake.nix, the files it reads or patches, and the cargo config.
+  -e '^flake\.(nix|lock)$'
+  -e '^\.?nix/'
+  -e '^\.cargo/'
+  -e '^(bun\.lock|package\.json)$'
+  -e '^src-tauri/(Cargo\.(toml|lock)|tauri\.conf\.json|build\.rs)$'
+  # `bun run build`: tsc, then vite. tsconfig.node.json is there as a
+  # precaution, because tsconfig.json references it.
+  -e '^(index\.html|vite\.config\.ts|tsconfig(\.node)?\.json)$'
+  # Read by tauri-build, tauri-codegen and the deb bundler.
+  -e '^src-tauri/(icons|resources|capabilities)/'
+  # This check itself.
+  -e '^\.github/(workflows/nix-check\.yml|scripts/nix-full-build-needed\.sh)$'
+)
 
 answer() {
   echo "Full nix build needed: $1 ($2)" >&2
@@ -36,7 +51,7 @@ if ! files=$(git -c core.quotePath=false diff --name-only --no-renames "$base" "
   answer true "diff $base..$head failed"
 fi
 
-if matched=$(grep -E "$PATTERN" <<< "$files"); then
+if matched=$(grep -E "${PATTERNS[@]}" <<< "$files"); then
   answer true "changed: ${matched//$'\n'/, }"
 fi
-answer false "no nix packaging file changed"
+answer false "no build input changed outside application code"
