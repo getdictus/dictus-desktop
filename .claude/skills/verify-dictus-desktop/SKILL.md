@@ -327,7 +327,7 @@ Domain `dictus-win` (4 GB) on `qemu:///system`, snapshots `clean-no-vcredist` (c
 ```bash
 H=.claude/skills/verify-dictus-desktop/helpers
 $H/vm.sh start                  # new tier-2 run, run lock + watchdog, revert clean-no-vcredist, start, guest-ping
-$H/vm.sh fetch 74               # NSIS installer of PR #74 from pr-test-build.yml (gh run download)
+$H/vm.sh fetch 141 51606227365  # NSIS installer of PR #141 built by that pr-test-build.yml run (replace both numbers)
 #   or: $H/vm.sh fetch-release <release-id> [nsis|msi]   # a draft's x64 installer, by asset id
 $H/vm.sh serve                  # http.server bound to 192.168.122.1 only
 $H/vm.sh install                # download in the guest; NSIS /S as dictus or msiexec /qn as SYSTEM; wait for the end
@@ -336,7 +336,7 @@ $H/shot.sh 01-vm-dictus         # virsh screenshot (the whole VM screen: check i
 $H/cleanup.sh                   # destroy + revert to clean-no-vcredist, stop HTTP, delete installers, run lock
 ```
 
-`pr-test-build.yml` is `workflow_dispatch` with a PR number; its Windows x64 artifact is `handy-pr-<pr>-x86_64-pc-windows-msvc` (NSIS `*-setup.exe` and MSI), kept 30 days. `vm.sh fetch` refuses when no successful run has that artifact: dispatching the workflow is a CI action, ask first, and pass `-f platforms=windows-x64` when only the VM needs it (names and rules: `BUILD.md` → Test builds of a pull request). `vm.sh ps '<powershell>'` runs any check in the guest (`vm-exec.py`, from Pierre's `gexec.py`).
+`pr-test-build.yml` is `workflow_dispatch` with a PR number; its Windows x64 artifact is `handy-pr-<pr>-x86_64-pc-windows-msvc` (NSIS `*-setup.exe` and MSI), kept 30 days. `vm.sh fetch` needs the workflow run id, the number at the end of the link in the "Test Build Ready" comment on the PR. It never tries another run: it refuses a run that is not successful or has no Windows x64 artifact for that PR. Check that the run was started after the last push you want to test. Dispatching the workflow is a CI action, ask first, and pass `-f platforms=windows-x64` when only the VM needs it (names and rules: `BUILD.md` → Test builds of a pull request). `vm.sh ps '<powershell>'` runs any check in the guest (`vm-exec.py`, from Pierre's `gexec.py`).
 
 `vm.sh fetch-release <release-id> [nsis|msi]` takes a release, drafts included, and downloads its one Windows x64 asset (`*_x64-setup.exe`, the default, or `*_x64_*.msi`) by asset id through the API: `gh release download` looks up a tag, and a draft has none yet. The release id comes from `gh api repos/getdictus/dictus-desktop/releases --jq '.[] | "\(.id) \(.name) draft=\(.draft)"'`. It checks the size against the API and logs the sha256 in `report.txt`. One installer per run: for both types, run `start`…`cleanup` twice so each starts from the clean snapshot.
 

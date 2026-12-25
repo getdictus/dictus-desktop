@@ -115,10 +115,10 @@ On macOS the window can stay invisible when the current Space is a full-screen a
 
 ## Test builds of a pull request
 
-The `PR Test Build` workflow builds the installers of a PR on GitHub and posts the link on the PR. By default it builds all 7 platforms. Ask only for those you will test:
+The `PR Test Build` workflow builds the installers of a PR on GitHub and posts the link on the PR. By default it builds all 7 platforms. Ask only for those you will test (replace `123` with the PR number):
 
 ```bash
-gh workflow run pr-test-build.yml -f pr_number=<pr> -f platforms=windows-x64,ubuntu-22.04
+gh workflow run pr-test-build.yml -f pr_number=123 -f platforms=windows-x64,ubuntu-22.04
 ```
 
 | Name               | Runner             | Installers          |
