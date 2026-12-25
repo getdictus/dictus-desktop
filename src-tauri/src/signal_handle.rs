@@ -1,4 +1,5 @@
 use crate::settings::get_settings;
+use crate::transcription_coordinator::{received, Received};
 use crate::TranscriptionCoordinator;
 #[cfg(unix)]
 use log::debug;
@@ -32,20 +33,39 @@ fn resolve_effective_binding(binding_id: &str, active_mode_id: Option<&str>) -> 
 
 /// Send a transcription input to the coordinator.
 /// Used by signal handlers, CLI flags, and any other external trigger.
-pub fn send_transcription_input(app: &AppHandle, binding_id: &str, source: &str) {
+/// `received` is taken when the trigger comes in, before anything else.
+pub fn send_transcription_input(
+    app: &AppHandle,
+    received: Received,
+    binding_id: &str,
+    source: &str,
+) {
+    if let Some(c) = app.try_state::<TranscriptionCoordinator>() {
+        forward_trigger(&c, received, binding_id, source, || {
+            get_settings(app).smart_mode_active_id
+        });
+    } else {
+        warn!("TranscriptionCoordinator not initialized");
+    }
+}
+
+fn forward_trigger(
+    coordinator: &TranscriptionCoordinator,
+    received: Received,
+    binding_id: &str,
+    source: &str,
+    read_active_mode: impl FnOnce() -> Option<String>,
+) {
     // Only read settings for the legacy post-process id; everything else passes through.
     let active_mode_id = if binding_id == LEGACY_POST_PROCESS_ID {
-        get_settings(app).smart_mode_active_id
+        read_active_mode()
     } else {
         None
     };
     let effective_id = resolve_effective_binding(binding_id, active_mode_id.as_deref());
-
-    if let Some(c) = app.try_state::<TranscriptionCoordinator>() {
-        c.send_input(&effective_id, source, true, false);
-    } else {
-        warn!("TranscriptionCoordinator not initialized");
-    }
+    let _ = received;
+    let received = coordinator.received();
+    coordinator.send_input(received, &effective_id, source, true, false);
 }
 
 #[cfg(unix)]
@@ -53,13 +73,14 @@ pub fn setup_signal_handler(app_handle: AppHandle, mut signals: Signals) {
     debug!("Signal handlers registered (SIGUSR1, SIGUSR2)");
     thread::spawn(move || {
         for sig in signals.forever() {
+            let received = received(&app_handle);
             let (binding_id, signal_name) = match sig {
                 SIGUSR1 => ("transcribe_with_post_process", "SIGUSR1"),
                 SIGUSR2 => ("transcribe", "SIGUSR2"),
                 _ => continue,
             };
             debug!("Received {signal_name}");
-            send_transcription_input(&app_handle, binding_id, signal_name);
+            send_transcription_input(&app_handle, received, binding_id, signal_name);
         }
     });
 }
@@ -67,6 +88,25 @@ pub fn setup_signal_handler(app_handle: AppHandle, mut signals: Signals) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #149: the cancel comes while the active Smart Mode is being read.
+    #[test]
+    fn cancel_while_a_received_signal_is_resolved_keeps_it_from_recording() {
+        let (coordinator, app) = crate::transcription_coordinator::fake::coordinator();
+        let received = coordinator.received();
+        forward_trigger(
+            &coordinator,
+            received,
+            LEGACY_POST_PROCESS_ID,
+            "SIGUSR1",
+            || {
+                coordinator.cancel();
+                Some("clean_up".to_string())
+            },
+        );
+        coordinator.flush();
+        assert!(!app.is_recording(), "{:?}", app.log());
+    }
 
     #[test]
     fn legacy_post_process_routes_to_active_smart_mode() {

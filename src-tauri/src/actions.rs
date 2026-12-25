@@ -137,7 +137,14 @@ impl StagedWav {
 
     /// Publishes the verified temporary WAV under a unique final filename in
     /// `recordings_dir`. Never truncates or overwrites an existing recording.
-    fn publish(mut self) -> Option<String> {
+    fn publish(self) -> Option<String> {
+        self.publish_with(|temp, target| std::fs::hard_link(temp, target))
+    }
+
+    fn publish_with(
+        mut self,
+        hard_link: impl Fn(&std::path::Path, &std::path::Path) -> std::io::Result<()>,
+    ) -> Option<String> {
         if !self.verified {
             self.cleanup_temp();
             return None;
@@ -153,7 +160,7 @@ impl StagedWav {
             let final_path = self.dir.join(&file_name);
             // `hard_link` atomically refuses to overwrite an existing file on
             // macOS, Linux, and Windows.
-            match std::fs::hard_link(&temp_path, &final_path) {
+            match hard_link(&temp_path, &final_path) {
                 Ok(()) => {
                     if let Err(e) = std::fs::remove_file(&temp_path) {
                         if e.kind() != std::io::ErrorKind::NotFound {
@@ -225,6 +232,12 @@ fn should_queue_end_sound(paste_result: &Result<utils::PasteReport, String>) -> 
             ..
         })
     )
+}
+
+/// Whether the user must be told that the text went nowhere: the paste failed,
+/// or nothing was to be pasted and the clipboard copy failed (#143 review).
+fn should_report_paste_error(paste_result: &Result<utils::PasteReport, String>) -> bool {
+    matches!(paste_result, Err(_))
 }
 
 /// Single commit point helper: hands `payload` exclusively to `on_commit` if
@@ -1487,10 +1500,12 @@ fn spawn_transcription_task(
                                                 }
                                                 Err(e) => {
                                                     error!("Failed to paste transcription: {}", e);
-                                                    let _ = ah_for_job.emit("paste-error", ());
                                                     None
                                                 }
                                             };
+                                            if should_report_paste_error(&paste_result) {
+                                                let _ = ah_for_job.emit("paste-error", ());
+                                            }
                                             // The end sound and the overlay's exit go together:
                                             // queue the sound only when text was actually
                                             // inserted (it does not wait), then hide.
@@ -1947,6 +1962,69 @@ mod actions_tests {
             follow_up_error: None,
         })));
         assert!(!should_queue_end_sound(&Err("paste failed".to_string())));
+    }
+
+    // #143 review: with no paste, the clipboard copy is the only delivery.
+    #[test]
+    fn failed_delivery_is_reported_without_the_end_sound() {
+        let copy_only_failed = Ok(utils::PasteReport {
+            outcome: utils::PasteOutcome::Skipped,
+            follow_up_error: Some("clipboard busy".to_string()),
+        });
+        assert!(should_report_paste_error(&copy_only_failed));
+        assert!(!should_queue_end_sound(&copy_only_failed));
+        assert!(should_report_paste_error(&Err("paste failed".to_string())));
+
+        // The text arrived, or nothing was asked for: no error.
+        for (outcome, follow_up_error) in [
+            (utils::PasteOutcome::Inserted, Some("clipboard busy")),
+            (utils::PasteOutcome::Inserted, None),
+            (utils::PasteOutcome::Skipped, None),
+        ] {
+            assert!(!should_report_paste_error(&Ok(utils::PasteReport {
+                outcome,
+                follow_up_error: follow_up_error.map(str::to_string),
+            })));
+        }
+    }
+
+    // #143 review: without hard links, two dictations of the same second must
+    // still get a file each.
+    #[test]
+    fn concurrent_publishes_without_hard_links_never_overwrite() {
+        let dir = tempfile::TempDir::new().unwrap();
+        for round in 0..200 {
+            let timestamp = 1_700_000_100 + round;
+            let barrier = Arc::new(std::sync::Barrier::new(2));
+            let publishers: Vec<_> = [&b"audio-a"[..], &b"audio-b"[..]]
+                .into_iter()
+                .map(|audio| {
+                    let staged = StagedWav::stage_with(dir.path(), timestamp, |p| {
+                        std::fs::write(p, audio).map_err(|e| e.to_string())
+                    });
+                    let barrier = Arc::clone(&barrier);
+                    std::thread::spawn(move || {
+                        // Both see the first name refused at the same moment.
+                        let first = std::cell::Cell::new(true);
+                        let name = staged.publish_with(|_, _| {
+                            if first.replace(false) {
+                                barrier.wait();
+                            }
+                            Err(std::io::ErrorKind::Unsupported.into())
+                        });
+                        (name.expect("published"), audio)
+                    })
+                })
+                .collect();
+            for publisher in publishers {
+                let (name, audio) = publisher.join().unwrap();
+                assert_eq!(
+                    std::fs::read(dir.path().join(&name)).unwrap(),
+                    audio,
+                    "{name}, round {round}"
+                );
+            }
+        }
     }
 
     // #137 (priority 2 / finding 7): a single commit point governs paste,

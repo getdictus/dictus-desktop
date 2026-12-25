@@ -689,10 +689,16 @@ pub fn run(cli_args: CliArgs) {
 
     builder
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            let received = transcription_coordinator::received(app);
             if args.iter().any(|a| a == "--toggle-transcription") {
-                signal_handle::send_transcription_input(app, "transcribe", "CLI");
+                signal_handle::send_transcription_input(app, received, "transcribe", "CLI");
             } else if args.iter().any(|a| a == "--toggle-post-process") {
-                signal_handle::send_transcription_input(app, "transcribe_with_post_process", "CLI");
+                signal_handle::send_transcription_input(
+                    app,
+                    received,
+                    "transcribe_with_post_process",
+                    "CLI",
+                );
             } else if args.iter().any(|a| a == "--cancel") {
                 crate::utils::cancel_current_operation(app);
             } else {
@@ -754,12 +760,16 @@ pub fn run(cli_args: CliArgs) {
             FILE_LOG_LEVEL.store(file_log_level.to_level_filter() as u8, Ordering::Relaxed);
             logging::set_log_transcripts(settings.log_transcripts);
             let app_handle = app.handle().clone();
-            app.manage(TranscriptionCoordinator::new(app_handle.clone()));
+            let dictation_cancel = DictationCancel::new();
+            app.manage(TranscriptionCoordinator::new(
+                app_handle.clone(),
+                dictation_cancel.clone(),
+            ));
             // Shared-engine arbiter and the imported-file job slot. Registered
             // before initialize_core_logic so both the dictation pipeline and
             // the import commands can reach them.
             app.manage(Arc::new(TranscriptionActivity::new()));
-            app.manage(DictationCancel::new());
+            app.manage(dictation_cancel);
             app.manage(Arc::new(file_transcription::FileTranscriptionState::new()));
 
             initialize_core_logic(&app_handle);

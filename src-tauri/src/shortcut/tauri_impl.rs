@@ -12,6 +12,7 @@ use crate::settings::get_settings;
 use crate::settings::{self, ShortcutBinding};
 
 use super::handler::handle_shortcut_event;
+use crate::transcription_coordinator::received;
 
 /// Initialize shortcuts using Tauri's global-shortcut plugin
 pub fn init_shortcuts(app: &AppHandle) {
@@ -119,10 +120,12 @@ pub fn register_shortcut(app: &AppHandle, binding: ShortcutBinding) -> Result<()
     app.global_shortcut()
         .on_shortcut(shortcut, move |app_handle, scut, event| {
             if scut == &shortcut {
+                let received = received(app_handle);
                 let shortcut_string = scut.into_string();
                 let is_pressed = event.state == ShortcutState::Pressed;
                 handle_shortcut_event(
                     app_handle,
+                    received,
                     &binding_id_for_closure,
                     &shortcut_string,
                     is_pressed,

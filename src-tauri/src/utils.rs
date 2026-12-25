@@ -1,7 +1,7 @@
 use crate::managers::audio::AudioRecordingManager;
 use crate::managers::transcription::TranscriptionManager;
 use crate::shortcut;
-use crate::{DictationCancel, TranscriptionCoordinator};
+use crate::TranscriptionCoordinator;
 use log::info;
 use std::sync::Arc;
 use tauri::{AppHandle, Manager};
@@ -13,24 +13,19 @@ pub use crate::overlay::*;
 pub use crate::tray::*;
 
 /// Centralized cancellation function that can be called from anywhere in the app.
-/// Handles cancelling both recording and transcription operations and updates UI state.
+/// Cancels both recording and transcription, and never waits for them: the
+/// coordinator thread brings the app back to idle ([`abort_dictation`]).
 pub fn cancel_current_operation(app: &AppHandle) {
     info!("Initiating operation cancellation...");
-
-    // First, so that a start requested before this cancel and not recording
-    // yet either sees it, or is already recording below (#149).
     if let Some(coordinator) = app.try_state::<TranscriptionCoordinator>() {
-        coordinator.cancel_requested_starts();
+        coordinator.cancel();
     }
-
-    abort_current_operation(app);
-
-    info!("Operation cancellation completed - returned to idle state");
 }
 
-/// Stops and discards what runs now and brings the app back to idle, without
-/// cancelling presses still waiting to start.
-pub(crate) fn abort_current_operation(app: &AppHandle) {
+/// Drops the current recording, if any, and brings the UI back to idle. Only
+/// the coordinator thread calls this: it also starts the recordings, so this
+/// never touches a newer one.
+pub(crate) fn abort_dictation(app: &AppHandle, pipeline_running: bool) {
     // Disarm any pending start feedback (overlay + start cue) before cancelling
     // the recorder, so the feedback thread cannot show the pill or queue the
     // start cue once cancellation has begun (#137).
@@ -40,16 +35,7 @@ pub(crate) fn abort_current_operation(app: &AppHandle) {
     shortcut::unregister_cancel_shortcut(app);
 
     // Cancel any ongoing recording (and clear any active or pending mute)
-    let audio_manager = app.state::<Arc<AudioRecordingManager>>();
-    let recording_was_active = audio_manager.is_recording();
-    audio_manager.cancel_recording();
-
-    // Discard the result of a pipeline already transcribing or post-processing
-    // (#27, #137): it will neither paste, persist History, nor touch the
-    // overlay again.
-    let pipeline_was_running = app
-        .try_state::<DictationCancel>()
-        .is_some_and(|c| c.cancel());
+    app.state::<Arc<AudioRecordingManager>>().cancel_recording();
 
     // Update tray icon and hide overlay
     change_tray_icon(app, crate::tray::TrayIconState::Idle);
@@ -58,15 +44,12 @@ pub(crate) fn abort_current_operation(app: &AppHandle) {
     // Unload model if immediate unload is enabled. Not while a pipeline runs:
     // the engine is busy transcribing (the unload would block this thread until
     // it finishes), and the pipeline applies the same setting when it ends.
-    if !pipeline_was_running {
+    if !pipeline_running {
         let tm = app.state::<Arc<TranscriptionManager>>();
         tm.maybe_unload_immediately("cancellation");
     }
 
-    // Notify coordinator so it can keep lifecycle state coherent.
-    if let Some(coordinator) = app.try_state::<TranscriptionCoordinator>() {
-        coordinator.notify_cancel(recording_was_active);
-    }
+    info!("Operation cancellation completed - returned to idle state");
 }
 
 /// Check if using the Wayland display server protocol
