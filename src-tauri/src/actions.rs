@@ -141,6 +141,16 @@ impl StagedWav {
         self.publish_with(|temp, target| std::fs::hard_link(temp, target))
     }
 
+    /// Publishes the WAV and gives its name to `insert`, which adds the History
+    /// row that owns it.
+    fn publish_and_insert<T>(self, insert: impl FnOnce(String) -> anyhow::Result<T>) {
+        if let Some(file_name) = self.publish() {
+            if let Err(err) = insert(file_name) {
+                error!("Failed to save history entry: {}", err);
+            }
+        }
+    }
+
     fn publish_with(
         mut self,
         hard_link: impl Fn(&std::path::Path, &std::path::Path) -> std::io::Result<()>,
@@ -321,8 +331,8 @@ struct PendingHistory {
 
 impl PendingHistory {
     fn save(self) {
-        if let Some(file_name) = self.staged_wav.publish() {
-            if let Err(err) = self.hm.save_entry(
+        self.staged_wav.publish_and_insert(|file_name| {
+            self.hm.save_entry(
                 file_name,
                 self.transcription,
                 self.post_process,
@@ -331,10 +341,8 @@ impl PendingHistory {
                 Some(crate::file_transcription::duration_ms_for_samples(
                     self.sample_count,
                 )),
-            ) {
-                error!("Failed to save history entry: {}", err);
-            }
-        }
+            )
+        });
     }
 
     fn discard(self) {
@@ -2054,6 +2062,54 @@ mod actions_tests {
                 );
             }
         }
+    }
+
+    fn saved_wavs(dir: &std::path::Path) -> Vec<String> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect()
+    }
+
+    // #143 review: no History row, so nothing would ever delete the WAV.
+    #[test]
+    fn wav_is_removed_when_its_history_row_was_not_inserted() {
+        use crate::managers::history::tests::save_dictation;
+        let dir = tempfile::TempDir::new().unwrap();
+        let staged = StagedWav::stage_with(dir.path(), 1_700_000_050, |p| {
+            std::fs::write(p, b"RIFFfake").map_err(|e| e.to_string())
+        });
+        // No table: the INSERT itself fails.
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        let mut failed = false;
+        staged.publish_and_insert(|file_name| {
+            assert_eq!(saved_wavs(dir.path()), [file_name.as_str()]);
+            let saved = save_dictation(&conn, file_name, || Ok(()));
+            failed = saved.is_err();
+            saved
+        });
+        assert!(failed);
+        assert!(saved_wavs(dir.path()).is_empty(), "orphan WAV left on disk");
+    }
+
+    // #143 review: whatever fails after the insertion, the row keeps its WAV.
+    #[test]
+    fn wav_is_kept_when_only_the_cleanup_after_its_row_failed() {
+        use crate::managers::history::tests::{save_dictation, setup_conn};
+        let dir = tempfile::TempDir::new().unwrap();
+        let staged = StagedWav::stage_with(dir.path(), 1_700_000_051, |p| {
+            std::fs::write(p, b"RIFFfake").map_err(|e| e.to_string())
+        });
+        let conn = setup_conn();
+        staged.publish_and_insert(|file_name| {
+            save_dictation(&conn, file_name, || Err(anyhow::anyhow!("cleanup failed")))
+        });
+        let row: String = conn
+            .query_row("SELECT file_name FROM transcription_history", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(saved_wavs(dir.path()), [row]);
     }
 
     // #137 (priority 2 / finding 7): a single commit point governs paste,

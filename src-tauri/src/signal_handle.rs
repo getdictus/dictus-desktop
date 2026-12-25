@@ -91,10 +91,15 @@ impl SignalPress {
         // in a signal handler, and it cannot panic.
         unsafe {
             signal_hook::low_level::register(signal, move || {
-                noted.store(cancels.load(Ordering::SeqCst), Ordering::SeqCst);
+                Self::note(&noted, cancels.load(Ordering::SeqCst));
             })?;
         }
         Ok(Self { received })
+    }
+
+    /// Handler side: a signal came after `cancels` cancels.
+    fn note(noted: &AtomicU64, cancels: u64) {
+        noted.store(cancels, Ordering::SeqCst);
     }
 
     /// `None` if this signal was already taken together with the one before.
@@ -186,6 +191,28 @@ mod tests {
 
         signal_hook::low_level::raise(SIGUSR2).unwrap();
         send(press.take().unwrap());
+        assert!(app.is_recording(), "{:?}", app.log());
+        assert_eq!(press.take(), None);
+    }
+
+    /// #143 review: two handlers of one signal overlap, on two threads. The
+    /// older one read the count before the cancel, and writes it last.
+    #[cfg(unix)]
+    #[test]
+    fn older_signal_handler_finishing_last_keeps_the_newer_press() {
+        let (coordinator, app) = crate::transcription_coordinator::fake::coordinator();
+        let press = SignalPress::register(SIGUSR2, &coordinator).unwrap();
+        let cancels = coordinator.cancel_count();
+
+        let older = cancels.load(Ordering::SeqCst);
+        coordinator.cancel();
+        let newer = cancels.load(Ordering::SeqCst);
+        SignalPress::note(&press.received, newer);
+        SignalPress::note(&press.received, older);
+
+        let received = press.take().unwrap();
+        forward_trigger(&coordinator, received, "transcribe", "SIGUSR2", || None);
+        coordinator.flush();
         assert!(app.is_recording(), "{:?}", app.log());
         assert_eq!(press.take(), None);
     }

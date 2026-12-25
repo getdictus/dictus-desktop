@@ -1064,6 +1064,27 @@ mod press_cancel_tests {
         assert!(app.is_recording());
     }
 
+    /// #143 review: a push-to-talk release resolved slowly reaches the
+    /// coordinator after a cancel and a new start of the same shortcut.
+    #[test]
+    fn release_from_before_a_cancel_does_not_stop_the_next_recording() {
+        let (coordinator, app) = coordinator();
+        let hold_to_talk = |received, is_pressed| {
+            coordinator.send_input(received, "transcribe", "test", is_pressed, true);
+        };
+        hold_to_talk(coordinator.received(), true);
+        let old_release = coordinator.received();
+        coordinator.cancel();
+        hold_to_talk(coordinator.received(), true);
+        hold_to_talk(old_release, false);
+        coordinator.flush();
+        assert!(app.is_recording(), "{:?}", app.log());
+
+        hold_to_talk(coordinator.received(), false);
+        coordinator.flush();
+        assert_eq!(app.log().last(), Some(&"stop"));
+    }
+
     /// Press, cancel, press, all waiting while the coordinator is busy: the
     /// first press must not make the second look like a key repeat.
     #[test]

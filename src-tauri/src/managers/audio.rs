@@ -157,6 +157,7 @@ pub struct MuteSessionConfig {
 #[derive(Clone)]
 pub struct AudioRecordingManager {
     lifecycle: Arc<RecordingLifecycle>,
+    mute_queue: MuteQueue,
     mode: Arc<Mutex<MicrophoneMode>>,
     app_handle: tauri::AppHandle,
 
@@ -179,6 +180,7 @@ impl AudioRecordingManager {
 
         let manager = Self {
             lifecycle: Arc::new(RecordingLifecycle::new()),
+            mute_queue: MuteQueue::new(apply_system_mute),
             mode: Arc::new(Mutex::new(mode.clone())),
             app_handle: app.clone(),
 
@@ -247,7 +249,7 @@ impl AudioRecordingManager {
     /// `session_id` is still active and its microphone stream is already open.
     pub fn finish_start_sound_for_mute(&self, session_id: u64) {
         self.lifecycle
-            .finish_start_sound(session_id, apply_system_mute);
+            .finish_start_sound(session_id, |m| self.mute_queue.push(m));
     }
 
     /// Discards microphone input for `duration` from now: the app is playing a
@@ -258,7 +260,7 @@ impl AudioRecordingManager {
 
     /// Ends any active mute session and removes mute if it was applied.
     pub fn remove_mute(&self) {
-        self.lifecycle.remove_mute(apply_system_mute);
+        self.lifecycle.remove_mute(|m| self.mute_queue.push(m));
     }
 
     pub fn preload_vad(&self) -> Result<(), anyhow::Error> {
@@ -338,7 +340,7 @@ impl AudioRecordingManager {
         }
 
         self.lifecycle
-            .clear_mute_for_stream_close(apply_system_mute);
+            .clear_mute_for_stream_close(|m| self.mute_queue.push(m));
 
         if let Some(rec) = self.recorder.lock().unwrap().as_mut() {
             // If still recording, stop first.
@@ -383,26 +385,26 @@ impl AudioRecordingManager {
         binding_id: &str,
         mute: MuteSessionConfig,
     ) -> Result<(), String> {
-        self.lifecycle
-            .try_start(binding_id, mute, apply_system_mute, || {
-                // Ensure the microphone is open: always the case in on-demand mode,
-                // and in always-on mode after a stalled stream was discarded. A
-                // no-op when the stream is already open.
-                if let Err(e) = self.start_microphone_stream() {
-                    let msg = format!("{e}");
-                    error!("Failed to open microphone stream: {msg}");
-                    return Err(msg);
-                }
+        let on_mute = |m| self.mute_queue.push(m);
+        self.lifecycle.try_start(binding_id, mute, on_mute, || {
+            // Ensure the microphone is open: always the case in on-demand mode,
+            // and in always-on mode after a stalled stream was discarded. A
+            // no-op when the stream is already open.
+            if let Err(e) = self.start_microphone_stream() {
+                let msg = format!("{e}");
+                error!("Failed to open microphone stream: {msg}");
+                return Err(msg);
+            }
 
-                if let Some(rec) = self.recorder.lock().unwrap().as_ref() {
-                    if rec.start().is_ok() {
-                        *self.is_recording.lock().unwrap() = true;
-                        debug!("Recording started for binding {binding_id}");
-                        return Ok(());
-                    }
+            if let Some(rec) = self.recorder.lock().unwrap().as_ref() {
+                if rec.start().is_ok() {
+                    *self.is_recording.lock().unwrap() = true;
+                    debug!("Recording started for binding {binding_id}");
+                    return Ok(());
                 }
-                Err("Recorder not available".to_string())
-            })
+            }
+            Err("Recorder not available".to_string())
+        })
     }
 
     pub fn update_selected_device(&self) -> Result<(), anyhow::Error> {
@@ -491,7 +493,8 @@ impl AudioRecordingManager {
 
     /// Cancel any ongoing recording without returning audio samples
     pub fn cancel_recording(&self) {
-        self.lifecycle.cancel(apply_system_mute, || {
+        let on_mute = |m| self.mute_queue.push(m);
+        self.lifecycle.cancel(on_mute, || {
             let _ = self.stop_recorder(); // Discard the samples
 
             *self.is_recording.lock().unwrap() = false;
@@ -505,6 +508,22 @@ impl AudioRecordingManager {
                 }
             }
         });
+    }
+}
+
+/// Runs the system mute commands, in the order they are pushed.
+#[derive(Clone)]
+struct MuteQueue {
+    run: Arc<dyn Fn(bool) + Send + Sync>,
+}
+
+impl MuteQueue {
+    fn new(run: impl Fn(bool) + Send + Sync + 'static) -> Self {
+        Self { run: Arc::new(run) }
+    }
+
+    fn push(&self, mute: bool) {
+        (self.run)(mute);
     }
 }
 
@@ -971,5 +990,111 @@ mod mute_tests {
             mute_calls.lock().unwrap().is_empty(),
             "waking cue during recorder shutdown must never apply mute"
         );
+    }
+
+    // #143 review: system audio comes back once the microphone no longer
+    // captures, so what was muted never ends up in the recording.
+    #[test]
+    fn cancel_stops_the_capture_before_unmuting() {
+        use super::{MuteSessionConfig, RecordingLifecycle};
+        use std::sync::Mutex;
+
+        let lifecycle = RecordingLifecycle::new();
+        let steps = Mutex::new(Vec::new());
+        let on_mute = |m| {
+            steps
+                .lock()
+                .unwrap()
+                .push(if m { "mute" } else { "unmute" })
+        };
+        let mute = MuteSessionConfig {
+            session_id: 1,
+            mute_enabled: true,
+            wait_for_sound: false,
+        };
+        lifecycle
+            .try_start("transcribe", mute, on_mute, || Ok(()))
+            .unwrap();
+        lifecycle.cancel(on_mute, || {
+            assert!(!lifecycle.is_recording());
+            // A start sound waking up now must not mute again.
+            lifecycle.finish_start_sound(1, on_mute);
+            steps.lock().unwrap().push("capture stopped");
+        });
+        assert_eq!(
+            *steps.lock().unwrap(),
+            ["mute", "capture stopped", "unmute"]
+        );
+    }
+
+    // #143 review: the system mute command hangs, either in the start itself or
+    // in the thread that waited for the start sound. The cancel comes from the
+    // coordinator and must still stop the capture.
+    fn cancel_behind_a_stuck_mute_command(wait_for_sound: bool) {
+        use super::{MuteQueue, MuteSessionConfig, RecordingLifecycle};
+        use std::sync::{mpsc, Arc, Mutex};
+        use std::time::Duration;
+
+        let (entered_tx, entered) = mpsc::channel();
+        let (unblock, blocked) = mpsc::channel::<()>();
+        let blocked = Mutex::new(blocked);
+        let (done_tx, done) = mpsc::channel();
+        let (entered_tx, done_tx) = (Mutex::new(entered_tx), Mutex::new(done_tx));
+        let queue = MuteQueue::new(move |m| {
+            if m {
+                entered_tx.lock().unwrap().send(()).unwrap();
+                blocked.lock().unwrap().recv().unwrap();
+            }
+            done_tx.lock().unwrap().send(m).unwrap();
+        });
+        let lifecycle = Arc::new(RecordingLifecycle::new());
+        let mute = MuteSessionConfig {
+            session_id: 1,
+            mute_enabled: true,
+            wait_for_sound,
+        };
+        let (started_tx, started) = mpsc::channel();
+        let (go_on, resume) = mpsc::channel::<()>();
+        let (stopped_tx, stopped) = mpsc::channel();
+        let coordinator = {
+            let (lifecycle, queue) = (Arc::clone(&lifecycle), queue.clone());
+            std::thread::spawn(move || {
+                lifecycle
+                    .try_start("transcribe", mute, |m| queue.push(m), || Ok(()))
+                    .unwrap();
+                started_tx.send(()).unwrap();
+                resume.recv().unwrap();
+                lifecycle.cancel(|m| queue.push(m), || stopped_tx.send(()).unwrap());
+            })
+        };
+        let sound = wait_for_sound.then(|| {
+            started.recv().unwrap();
+            let (lifecycle, queue) = (Arc::clone(&lifecycle), queue.clone());
+            std::thread::spawn(move || {
+                lifecycle.finish_start_sound(1, |m| queue.push(m));
+            })
+        });
+        entered.recv().unwrap();
+        go_on.send(()).unwrap();
+        // The timeout only bounds the failure.
+        let capture_stopped = stopped.recv_timeout(Duration::from_secs(5)).is_ok();
+        unblock.send(()).unwrap();
+        coordinator.join().unwrap();
+        if let Some(sound) = sound {
+            sound.join().unwrap();
+        }
+        assert!(capture_stopped, "still capturing behind the mute command");
+        // Once it answers, the sound does not stay off.
+        assert_eq!([done.recv().unwrap(), done.recv().unwrap()], [true, false]);
+    }
+
+    #[test]
+    fn cancel_stops_the_capture_while_the_mute_of_the_start_is_stuck() {
+        cancel_behind_a_stuck_mute_command(false);
+    }
+
+    #[test]
+    fn cancel_stops_the_capture_while_the_mute_after_the_start_sound_is_stuck() {
+        cancel_behind_a_stuck_mute_command(true);
     }
 }
