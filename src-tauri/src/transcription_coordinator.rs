@@ -1,9 +1,8 @@
 use crate::actions::ACTION_MAP;
 use crate::managers::audio::AudioRecordingManager;
 use log::{debug, error, warn};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
@@ -18,9 +17,8 @@ pub struct Received(u64);
 /// Commands processed sequentially by the coordinator thread.
 enum Command {
     Input(Input),
-    Cancel {
-        recording_was_active: bool,
-    },
+    /// Wakes the thread after a cancel; [`DictationCancel`] holds its state.
+    Cancel,
     ProcessingFinished,
     #[cfg(test)]
     Run(Box<dyn FnOnce() + Send>),
@@ -127,13 +125,17 @@ enum PipelineStatus {
 }
 
 struct CancelShared {
+    /// Counts cancels.
     epoch: u64,
+    /// The cancels the coordinator has cleaned up after.
+    settled: u64,
     next_id: u64,
     pipelines: Vec<(u64, PipelineStatus)>,
 }
 
-/// Cancellation of the live dictation pipeline once recording has stopped
-/// (#27, #137). The overlay's cancel button and the tray's Cancel stay
+/// Cancellation of the live dictation, from the press (#149) until its text is
+/// pasted (#27, #137). A cancel applies to every input received before it; the
+/// coordinator then stops what runs ([`settle`](Self::settle)). The overlay's cancel button and the tray's Cancel stay
 /// available while the audio is transcribed and post-processed; cancelling then
 /// discards the result: nothing is pasted or saved, an HTTP post-processing
 /// request is dropped, and embedded inference stops early while keeping the
@@ -154,20 +156,52 @@ impl DictationCancel {
             epoch_tx: Arc::new(tokio::sync::watch::Sender::new(0)),
             shared: Arc::new(Mutex::new(CancelShared {
                 epoch: 0,
+                settled: 0,
                 next_id: 0,
                 pipelines: Vec::new(),
             })),
         }
     }
 
-    /// A token for a pipeline starting now. The pipeline counts as in flight
-    /// until the token and all its clones are dropped.
+    fn lock(&self) -> MutexGuard<'_, CancelShared> {
+        self.shared.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn received(&self) -> Received {
+        Received(self.lock().epoch)
+    }
+
+    /// Whether a cancel came that the coordinator has not cleaned up after yet:
+    /// what runs now is cancelled.
+    pub fn is_pending(&self) -> bool {
+        let shared = self.lock();
+        shared.epoch != shared.settled
+    }
+
+    /// Coordinator only, before it handles a command. Returns whether cancels
+    /// came since the last call: all that runs now is older and must stop, and
+    /// what starts next is not concerned.
+    fn settle(&self) -> bool {
+        let mut shared = self.lock();
+        let pending = shared.epoch != shared.settled;
+        shared.settled = shared.epoch;
+        pending
+    }
+
+    /// A token for the pipeline of the dictation that just stopped recording,
+    /// already cancelled if a cancel is pending. The pipeline counts as in
+    /// flight until the token and all its clones are dropped.
     pub fn token(&self) -> CancelToken {
-        let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+        let mut shared = self.lock();
         let id = shared.next_id;
         shared.next_id += 1;
-        let start = shared.epoch;
-        shared.pipelines.push((id, PipelineStatus::Active));
+        let start = shared.settled;
+        let status = if shared.epoch == shared.settled {
+            PipelineStatus::Active
+        } else {
+            PipelineStatus::Cancelled
+        };
+        shared.pipelines.push((id, status));
         let rx = self.epoch_tx.subscribe();
         CancelToken {
             rx,
@@ -182,7 +216,7 @@ impl DictationCancel {
     /// Cancels every active (uncommitted) pipeline started so far.
     /// Returns whether any pipeline was in flight.
     pub fn cancel(&self) -> bool {
-        let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+        let mut shared = self.lock();
         shared.epoch += 1;
         let in_flight = !shared.pipelines.is_empty();
         for (_, status) in &mut shared.pipelines {
@@ -289,49 +323,8 @@ impl CancelToken {
     }
 }
 
-/// Lets a cancel reach a start that was requested but is not recording yet
-/// (#149): still queued for the coordinator, or running its first steps. The
-/// recorder has nothing to cancel at that point, so the cancel is counted here
-/// before it looks at the recorder, and the start compares the count with the
-/// one its press saw.
-#[derive(Clone, Default)]
-struct StartRequests {
-    cancels: Arc<AtomicU64>,
-}
-
-impl StartRequests {
-    /// Taken when a press is received: only later cancels apply to it.
-    fn now(&self) -> Received {
-        Received(self.cancels.load(Ordering::SeqCst))
-    }
-
-    fn cancel(&self) {
-        self.cancels.fetch_add(1, Ordering::SeqCst);
-    }
-
-    /// Runs `start` for a press received at `requested_at`. A cancel that came
-    /// since then either skips it, or undoes it with `abort` once it returns.
-    fn run<S>(
-        &self,
-        requested_at: Received,
-        state: &mut S,
-        start: impl FnOnce(&mut S),
-        abort: impl FnOnce(&mut S),
-    ) {
-        if self.now() != requested_at {
-            debug!("Start skipped: cancelled before it ran");
-            return;
-        }
-        start(state);
-        if self.now() != requested_at {
-            debug!("Start undone: cancelled while it ran");
-            abort(state);
-        }
-    }
-}
-
 /// What the coordinator drives: the app, or a fake in tests.
-pub(crate) trait Dictation: Send + Sync + 'static {
+pub(crate) trait Dictation: Send + 'static {
     /// Starts recording. May fail: check [`is_recording`](Self::is_recording).
     fn start(&self, binding_id: &str, hotkey_string: &str);
     /// Ends the recording and starts its pipeline. `false` if it could not.
@@ -348,9 +341,7 @@ pub(crate) trait Dictation: Send + Sync + 'static {
 /// and the async transcribe-paste pipeline.
 pub struct TranscriptionCoordinator {
     tx: Sender<Command>,
-    dictation: Box<dyn Dictation>,
     cancel: DictationCancel,
-    starts: StartRequests,
     /// Runs once inside [`cancel`](Self::cancel), after it took effect and
     /// before the coordinator is told.
     #[cfg(test)]
@@ -371,29 +362,22 @@ pub fn received(app: &AppHandle) -> Received {
 /// The coordinator thread's state.
 struct Worker<D> {
     dictation: D,
-    requests: StartRequests,
+    cancel: DictationCancel,
     stage: Stage,
-    last_press: Option<Instant>,
+    /// Last press handled, and the cancels it came after.
+    last_press: Option<(Instant, Received)>,
 }
 
 impl<D: Dictation> Worker<D> {
     fn handle(&mut self, cmd: Command) {
+        // First, whatever the command: what runs now is older than the cancel,
+        // and a press waiting behind it must find the app idle.
+        if self.cancel.settle() {
+            self.abort();
+        }
         match cmd {
             Command::Input(input) => self.input(input),
-            Command::Cancel {
-                recording_was_active,
-            } => {
-                // Don't reset during processing — wait for the pipeline to finish.
-                // Nor when a new press is already recording: this cancel is
-                // older than it.
-                if !matches!(self.stage, Stage::Processing)
-                    && !self.dictation.is_recording()
-                    && (recording_was_active || matches!(self.stage, Stage::Recording(_)))
-                {
-                    self.stage = Stage::Idle;
-                    self.dictation.release();
-                }
-            }
+            Command::Cancel => {}
             Command::ProcessingFinished => {
                 self.stage = Stage::Idle;
                 self.dictation.release();
@@ -403,20 +387,35 @@ impl<D: Dictation> Worker<D> {
         }
     }
 
+    fn abort(&mut self) {
+        let processing = matches!(self.stage, Stage::Processing);
+        self.dictation.abort(processing);
+        // While processing, the pipeline stays busy until it reports its end.
+        if matches!(self.stage, Stage::Recording(_)) {
+            self.stage = Stage::Idle;
+            self.dictation.release();
+        }
+    }
+
     fn input(&mut self, input: Input) {
         let binding_id = &input.binding_id;
-        // Debounce rapid-fire press events (key repeat / double-tap).
-        // Releases always pass through for push-to-talk.
         if input.is_pressed {
+            // Before the debounce: a cancelled press must not hide the next one.
+            if input.received != self.cancel.received() {
+                debug!("Dropped press for '{binding_id}': cancelled before it was handled");
+                return;
+            }
+            // Debounce rapid-fire press events (key repeat / double-tap), but
+            // not across a cancel. Releases always pass through for push-to-talk.
             let now = Instant::now();
             if self
                 .last_press
-                .is_some_and(|t| now.duration_since(t) < DEBOUNCE)
+                .is_some_and(|(t, r)| r == input.received && now.duration_since(t) < DEBOUNCE)
             {
                 debug!("Debounced press for '{binding_id}'");
                 return;
             }
-            self.last_press = Some(now);
+            self.last_press = Some((now, input.received));
         }
 
         let recording = matches!(&self.stage, Stage::Recording(id) if id == binding_id);
@@ -438,20 +437,6 @@ impl<D: Dictation> Worker<D> {
     }
 
     fn start(&mut self, input: &Input) {
-        let requests = self.requests.clone();
-        requests.run(
-            input.received,
-            self,
-            |worker| worker.start_now(input),
-            |worker| {
-                worker.dictation.abort(false);
-                worker.stage = Stage::Idle;
-                worker.dictation.release();
-            },
-        );
-    }
-
-    fn start_now(&mut self, input: &Input) {
         self.dictation
             .start(&input.binding_id, &input.hotkey_string);
         if self.dictation.is_recording() {
@@ -477,12 +462,11 @@ impl TranscriptionCoordinator {
         Self::spawn(app, cancel)
     }
 
-    pub(crate) fn spawn(dictation: impl Dictation + Clone, cancel: DictationCancel) -> Self {
+    pub(crate) fn spawn(dictation: impl Dictation, cancel: DictationCancel) -> Self {
         let (tx, rx) = mpsc::channel();
-        let starts = StartRequests::default();
         let mut worker = Worker {
-            dictation: dictation.clone(),
-            requests: starts.clone(),
+            dictation,
+            cancel: cancel.clone(),
             stage: Stage::Idle,
             last_press: None,
         };
@@ -501,16 +485,14 @@ impl TranscriptionCoordinator {
 
         Self {
             tx,
-            dictation: Box::new(dictation),
             cancel,
-            starts,
             #[cfg(test)]
             during_cancel: Mutex::new(None),
         }
     }
 
     pub(crate) fn received(&self) -> Received {
-        self.starts.now()
+        self.cancel.received()
     }
 
     fn send(&self, cmd: Command) {
@@ -539,8 +521,12 @@ impl TranscriptionCoordinator {
         }));
     }
 
+    /// Cancels every input received so far and what came of it: a press still
+    /// waiting, a start, a recording, a pipeline that has not pasted yet. Takes
+    /// effect at once and never waits; the coordinator thread, which is also
+    /// the only one to start a recording, then closes the microphone and the UI.
     pub fn cancel(&self) {
-        self.starts.cancel();
+        self.cancel.cancel();
         #[cfg(test)]
         {
             let during_cancel = self.during_cancel.lock().unwrap().take();
@@ -548,12 +534,7 @@ impl TranscriptionCoordinator {
                 f();
             }
         }
-        let recording_was_active = self.dictation.is_recording();
-        let pipeline_running = self.cancel.cancel();
-        self.dictation.abort(pipeline_running);
-        self.send(Command::Cancel {
-            recording_was_active,
-        });
+        self.send(Command::Cancel);
     }
 
     pub fn notify_processing_finished(&self) {
@@ -633,6 +614,7 @@ mod cancel_tests {
     fn cancel_reaches_a_running_pipeline_only() {
         let cancel = DictationCancel::new();
         assert!(!cancel.cancel(), "nothing in flight yet");
+        assert!(cancel.settle());
 
         let token = cancel.token();
         assert!(
@@ -645,6 +627,11 @@ mod cancel_tests {
 
         drop(token);
         assert!(!cancel.cancel(), "the pipeline has ended");
+        assert!(
+            cancel.token().is_cancelled(),
+            "a cancel not settled yet reaches a dictation stopping now"
+        );
+        assert!(cancel.settle());
         assert!(!cancel.token().is_cancelled());
     }
 
@@ -818,6 +805,7 @@ mod cancel_tests {
         assert!(!tok_cancelled.try_commit());
         assert!(tok_cancelled.is_cancelled());
         drop(tok_cancelled);
+        assert!(cancel.settle());
 
         // Commit wins before cancel.
         let tok_committed = cancel.token();

@@ -85,8 +85,6 @@ fn forward_transcribe_event(
     read_push_to_talk: impl FnOnce() -> bool,
 ) {
     let push_to_talk = read_push_to_talk();
-    let _ = received;
-    let received = coordinator.received();
     coordinator.send_input(
         received,
         binding_id,

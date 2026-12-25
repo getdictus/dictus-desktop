@@ -1080,9 +1080,16 @@ impl ShortcutAction for TranscribeAction {
         if settings.audio_feedback {
             let app_clone = app.clone();
             let rm_clone = Arc::clone(&rm);
+            let cancel = app.state::<DictationCancel>().inner().clone();
             std::thread::spawn(move || {
                 let ready = audio_feedback::begin_session(&app_clone, START_FEEDBACK_MAX_WAIT);
                 let output_ready = start_time.elapsed();
+                // The coordinator clears the pill of a cancelled start, but only
+                // once the microphone has opened: do not show it meanwhile.
+                if cancel.is_pending() {
+                    debug!("Start feedback dropped: cancelled");
+                    return;
+                }
                 let shown = show_start_feedback(start_id, || {
                     show_recording_overlay(&app_clone);
                     let overlay_shown = start_time.elapsed();

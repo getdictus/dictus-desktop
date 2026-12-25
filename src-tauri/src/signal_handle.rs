@@ -1,5 +1,5 @@
 use crate::settings::get_settings;
-use crate::transcription_coordinator::{received, Received};
+use crate::transcription_coordinator::Received;
 use crate::TranscriptionCoordinator;
 #[cfg(unix)]
 use log::debug;
@@ -63,8 +63,6 @@ fn forward_trigger(
         None
     };
     let effective_id = resolve_effective_binding(binding_id, active_mode_id.as_deref());
-    let _ = received;
-    let received = coordinator.received();
     coordinator.send_input(received, &effective_id, source, true, false);
 }
 
@@ -73,7 +71,7 @@ pub fn setup_signal_handler(app_handle: AppHandle, mut signals: Signals) {
     debug!("Signal handlers registered (SIGUSR1, SIGUSR2)");
     thread::spawn(move || {
         for sig in signals.forever() {
-            let received = received(&app_handle);
+            let received = crate::transcription_coordinator::received(&app_handle);
             let (binding_id, signal_name) = match sig {
                 SIGUSR1 => ("transcribe_with_post_process", "SIGUSR1"),
                 SIGUSR2 => ("transcribe", "SIGUSR2"),
