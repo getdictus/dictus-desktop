@@ -23,6 +23,7 @@
 #   vm.sh app '<args>'       as user dictus: run the installed dictus.exe with <args> (e.g.
 #                            --toggle-transcription, handed to the running instance). Ends: APP <args>
 #   vm.sh ps '<powershell>'  run PowerShell in the guest as SYSTEM (vm-exec.py)
+# fetch, fetch-release, serve and install of one session run one at a time (lock vm-cmd.lock in the run dir).
 # Screenshot: shot.sh <name> (virsh screenshot of the whole VM screen). Teardown: cleanup.sh
 # (destroy + revert to clean-no-vcredist, stop the HTTP server, delete the installers, release the run lock).
 # The VM takes the same run lock as tier 1 (DICTUS_RUN_LOCK), never the shared build lock.
@@ -53,6 +54,15 @@ Start-ScheduledTask -TaskName '$name'; 'started $name'" 60
 task_state() {
   gexec "\$t = Get-ScheduledTask -TaskName '$1'; '{0} 0x{1:X8}' -f \$t.State, (\$t | Get-ScheduledTaskInfo).LastTaskResult" 60 |
     tr -d '\r' | grep -E '^[A-Za-z]+ 0x[0-9A-F]{8}' | tail -1 || true
+}
+
+# One fetch, fetch-release, serve or install at a time per session, so that none changes the installer
+# under another. Held on fd 9 until the command ends, by its child processes too. Neither the run lock
+# nor the build lock.
+lock_session() {
+  local wait_s="${DICTUS_CMD_LOCK_WAIT_S:-600}"
+  exec 9> "$1/vm-cmd.lock"
+  flock -w "$wait_s" 9 || die "another vm.sh command of this session still runs after ${wait_s}s: wait for it to end, then retry"
 }
 
 # Stop the HTTP server of this run, and only it: checked by pid and start time.
@@ -100,10 +110,11 @@ case "$cmd" in
     ;;
   fetch)
     run="$(resolve_run)" || die "no run: vm.sh start first"
+    lock_session "$run"
     forget_installer "$run"
     pr="${1:?usage: vm.sh fetch <pr> <run-id>}"
     id="${2:-}"
-    [[ "$id" =~ ^[0-9]+$ ]] || die "usage: vm.sh fetch <pr> <run-id>. The run id is the number at the end of the link in the 'Test Build Ready' comment on PR #$pr"
+    [[ "$id" =~ ^[0-9]+$ ]] || die "usage: vm.sh fetch <pr> <run-id>. The run id is the number at the end of the link in the 'Test Build Ready' comment on PR #$pr, or in the /actions/runs/<id> URL of the PR Test Build run in the Actions tab"
     name="handy-pr-$pr-x86_64-pc-windows-msvc"
     workflow="$(gh api "repos/$REPO/actions/runs/$id" --jq .path)" || die "workflow run $id not readable"
     [ "$workflow" = ".github/workflows/pr-test-build.yml" ] || die "workflow run $id is not a pr-test-build.yml run: $workflow"
@@ -125,6 +136,7 @@ case "$cmd" in
     ;;
   fetch-release)
     run="$(resolve_run)" || die "no run: vm.sh start first"
+    lock_session "$run"
     forget_installer "$run"
     rel="${1:?usage: vm.sh fetch-release <release-id> [nsis|msi]}"
     case "${2:-nsis}" in
@@ -146,10 +158,11 @@ case "$cmd" in
     ;;
   serve)
     run="$(resolve_run)" || die "no run: vm.sh start first"
+    lock_session "$run"
     exe="$(ledger_get "$run" INSTALLER)"; [ -n "$exe" ] || die "vm.sh fetch first"
     stop_server "$run"
     setsid python3 -I -m http.server "$PORT" --bind "$DICTUS_HTTP_HOST" --directory "$(dirname "$exe")" \
-      < /dev/null > "$run/http.log" 2>&1 &
+      < /dev/null > "$run/http.log" 2>&1 9>&- &
     ledger_set "$run" HTTP "$(pid_ref $!)"
     sleep 1
     url="http://$DICTUS_HTTP_HOST:$PORT/$(basename "$exe")"
@@ -160,13 +173,14 @@ case "$cmd" in
     ;;
   install)
     run="$(resolve_run)" || die "no run"
+    lock_session "$run"
     ledger_set "$run" APP_EXE "" # a failed install must not leave the previous app to launch
     : > "$run/vm-install.txt"
     installer="$(ledger_get "$run" INSTALLER)"; [ -n "$installer" ] || die "vm.sh fetch or fetch-release first"
     file="$(basename "$installer")"
-    guest="C:\\Users\\Public\\$file"
-    # Stop at the first error, and no file left from a previous install: only this download can be installed.
-    out="$(gexec "\$ErrorActionPreference = 'Stop'; if (Test-Path '$guest') { Remove-Item -Force '$guest' }; Invoke-WebRequest -UseBasicParsing 'http://$DICTUS_HTTP_HOST:$PORT/$file' -OutFile '$guest'; 'SHA256 ' + (Get-FileHash -Algorithm SHA256 '$guest').Hash; exit 0" 300)" ||
+    # A new path per install: the file whose sha256 is checked is the one that is installed.
+    guest="C:\\Users\\Public\\$(date +%s)-$$-$file"
+    out="$(gexec "\$ErrorActionPreference = 'Stop'; Invoke-WebRequest -UseBasicParsing 'http://$DICTUS_HTTP_HOST:$PORT/$file' -OutFile '$guest'; 'SHA256 ' + (Get-FileHash -Algorithm SHA256 '$guest').Hash; exit 0" 300)" ||
       die "download in the guest failed (vm.sh serve first?): $out"
     want="$(sha256sum "$installer" | cut -c1-64)"
     got="$(tr -d '\r' <<< "$out" | sed -n 's/^SHA256 //p' | tr 'A-F' 'a-f')"
