@@ -77,8 +77,6 @@ fn forward_trigger(
 struct SignalPress {
     /// [`Received`] of the last signal, or [`Self::NONE`] once taken.
     received: Arc<AtomicU64>,
-    #[allow(dead_code)]
-    cancels: Arc<AtomicU64>,
 }
 
 #[cfg(unix)]
@@ -89,22 +87,21 @@ impl SignalPress {
         let cancels = coordinator.cancel_count();
         let received = Arc::new(AtomicU64::new(Self::NONE));
         let noted = Arc::clone(&received);
-        let count = Arc::clone(&cancels);
         // SAFETY: the handler only loads and stores atomics, which is allowed
         // in a signal handler, and it cannot panic.
         unsafe {
             signal_hook::low_level::register(signal, move || {
-                noted.store(count.load(Ordering::SeqCst), Ordering::SeqCst);
+                noted.store(cancels.load(Ordering::SeqCst), Ordering::SeqCst);
             })?;
         }
-        Ok(Self { received, cancels })
+        Ok(Self { received })
     }
 
     /// `None` if this signal was already taken together with the one before.
     fn take(&self) -> Option<Received> {
         match self.received.swap(Self::NONE, Ordering::SeqCst) {
             Self::NONE => None,
-            _ => Some(Received(self.cancels.load(Ordering::SeqCst))),
+            cancels => Some(Received(cancels)),
         }
     }
 }
