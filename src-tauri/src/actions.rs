@@ -273,20 +273,31 @@ enum EndSound {
     Waiting(std::thread::JoinHandle<()>),
 }
 
-/// Pastes, then plays the end sound if text was inserted. `play` returns whether
-/// a sound was queued.
+/// Pastes, then plays the end sound if text was inserted. If the system audio is
+/// still muted, only the sound waits, on its own thread, and it is dropped once a
+/// new dictation has started. `play` returns whether a sound was queued.
 fn paste_then_end_sound(
     paste: impl FnOnce() -> Result<utils::PasteReport, String>,
     wait_unmuted: impl Fn(Duration) -> bool + Send + 'static,
-    _is_current: impl Fn() -> bool + Send + 'static,
+    is_current: impl Fn() -> bool + Send + 'static,
     play: impl FnOnce() -> bool + Send + 'static,
 ) -> EndSound {
-    wait_unmuted(UNMUTE_MAX_WAIT);
-    if should_queue_end_sound(&paste()) && play() {
-        EndSound::Queued
-    } else {
-        EndSound::None
+    if !should_queue_end_sound(&paste()) {
+        return EndSound::None;
     }
+    if wait_unmuted(Duration::ZERO) {
+        return if play() {
+            EndSound::Queued
+        } else {
+            EndSound::None
+        };
+    }
+    EndSound::Waiting(std::thread::spawn(move || {
+        let unmuted = wait_unmuted(UNMUTE_MAX_WAIT);
+        if !unmuted || !is_current() || !play() {
+            debug!("End sound dropped (system audio back: {unmuted})");
+        }
+    }))
 }
 
 /// Whether the user must be told that the text went nowhere: the paste failed,
