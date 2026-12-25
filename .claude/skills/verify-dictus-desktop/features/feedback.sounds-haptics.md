@@ -37,6 +37,7 @@ Preconditions: `READY`, `journey-onboarding.sh` → `PASS`.
 
 - **Defaults.** `helpers/nav.sh general`; capture: Audio Feedback on, Sound Pack « Wood » selected, Volume 50 %; `<name>.state.txt` shows `audio_feedback = true`, `sound_theme = bois`.
 - **Pick a pack.** Click « Synth » in Sound Pack; capture; the state shows `sound_theme = synthe`.
+- **Pick a pack with the keyboard.** Tab to the chosen pack, then press the arrows: Right/Down choose the next pack, Left/Up the previous one, wrapping around; the state follows. Tab goes on to that pack's ▷, then leaves the group. Also covered by `tests/sound-pack-picker.spec.ts`.
 - **Turn it off.** Click the Audio Feedback toggle; capture: Sound Pack, Output Device and Volume greyed.
 - **Hear it.** With `--sink`, tier 1 plays into a private null sink: the stream runs, nothing is audible. Tier 3 or 4.
 - **Proof.** Before/after captures and the setting.
