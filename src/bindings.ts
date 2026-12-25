@@ -635,8 +635,9 @@ async initializeShortcuts() : Promise<Result<null, string>> {
 /**
  * Simulate the post-auto-update relaunch path (SHUT-03).
  * 
- * Calls `AppHandle::restart()` — the same entrypoint
- * `tauri-plugin-updater` invokes after applying an update. Used to
+ * Calls `AppHandle::request_restart()` — the same entrypoint as the
+ * `relaunch()` that follows an update (`restart()` on the main thread would
+ * skip `RunEvent::Exit`). Used to
  * manually verify that the clean-shutdown fix (SHUT-02) also covers
  * the restart path, without cutting a throwaway test release.
  * 
@@ -648,6 +649,20 @@ async initializeShortcuts() : Promise<Result<null, string>> {
  */
 async simulateUpdaterRestart() : Promise<void> {
     await TAURI_INVOKE("simulate_updater_restart");
+},
+/**
+ * Call right before installing an update: on Windows the installer ends the
+ * process itself, without `RunEvent::Exit`. If the app keeps running, call
+ * `exit_aborted`.
+ */
+async prepareForExit() : Promise<void> {
+    await TAURI_INVOKE("prepare_for_exit");
+},
+/**
+ * The exit announced by `prepare_for_exit` did not happen.
+ */
+async exitAborted() : Promise<void> {
+    await TAURI_INVOKE("exit_aborted");
 },
 async getAvailableModels() : Promise<Result<ModelInfo[], string>> {
     try {

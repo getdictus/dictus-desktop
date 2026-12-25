@@ -10,7 +10,7 @@ use tauri::{AppHandle, Manager};
 use crate::actions::ACTION_MAP;
 use crate::managers::audio::AudioRecordingManager;
 use crate::settings::get_settings;
-use crate::transcription_coordinator::is_transcribe_binding;
+use crate::transcription_coordinator::{is_transcribe_binding, Received};
 use crate::TranscriptionCoordinator;
 
 /// Handle a shortcut event from either implementation.
@@ -23,21 +23,28 @@ use crate::TranscriptionCoordinator;
 ///
 /// # Arguments
 /// * `app` - The Tauri app handle
+/// * `received` - Taken when the event came in, before anything else
 /// * `binding_id` - The ID of the binding (e.g., "transcribe", "cancel")
 /// * `hotkey_string` - The string representation of the hotkey
 /// * `is_pressed` - Whether this is a key press (true) or release (false)
 pub fn handle_shortcut_event(
     app: &AppHandle,
+    received: Received,
     binding_id: &str,
     hotkey_string: &str,
     is_pressed: bool,
 ) {
-    let settings = get_settings(app);
-
     // Transcribe bindings are handled by the coordinator.
     if is_transcribe_binding(binding_id) {
         if let Some(coordinator) = app.try_state::<TranscriptionCoordinator>() {
-            coordinator.send_input(binding_id, hotkey_string, is_pressed, settings.push_to_talk);
+            forward_transcribe_event(
+                &coordinator,
+                received,
+                binding_id,
+                hotkey_string,
+                is_pressed,
+                || get_settings(app).push_to_talk,
+            );
         } else {
             warn!("TranscriptionCoordinator is not initialized");
         }
@@ -66,5 +73,50 @@ pub fn handle_shortcut_event(
         action.start(app, binding_id, hotkey_string);
     } else {
         action.stop(app, binding_id, hotkey_string);
+    }
+}
+
+fn forward_transcribe_event(
+    coordinator: &TranscriptionCoordinator,
+    received: Received,
+    binding_id: &str,
+    hotkey_string: &str,
+    is_pressed: bool,
+    read_push_to_talk: impl FnOnce() -> bool,
+) {
+    let push_to_talk = read_push_to_talk();
+    coordinator.send_input(
+        received,
+        binding_id,
+        hotkey_string,
+        is_pressed,
+        push_to_talk,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #149: the cancel comes while the settings are being read.
+    #[test]
+    fn cancel_while_a_received_key_press_is_resolved_keeps_it_from_recording() {
+        for push_to_talk in [false, true] {
+            let (coordinator, app) = crate::transcription_coordinator::fake::coordinator();
+            let received = coordinator.received();
+            forward_transcribe_event(
+                &coordinator,
+                received,
+                "transcribe",
+                "ctrl+space",
+                true,
+                || {
+                    coordinator.cancel();
+                    push_to_talk
+                },
+            );
+            coordinator.flush();
+            assert!(!app.is_recording(), "{:?}", app.log());
+        }
     }
 }
