@@ -102,10 +102,26 @@ jobs:
           # Those targets are only used on macos runners so it's in an `if` to slightly speed up windows and linux builds.
           targets: ${{ contains(inputs.platform, 'macos') && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
+      # whisper-rs-sys cmake builds create paths that exceed Windows MAX_PATH
+      # (260 chars), so Windows compiles in a short directory at the drive root.
+      # rust-cache joins its target path onto the workspace root, so an absolute
+      # path would end up under src-tauri: give it the relative path instead.
+      - name: Pick a short build path (Windows)
+        if: runner.os == 'Windows'
+        id: short-target
+        shell: pwsh
+        run: |
+          $drive = Split-Path -Qualifier $env:GITHUB_WORKSPACE
+          $targetDir = "$drive\t"
+          $cargoRoot = Join-Path $env:GITHUB_WORKSPACE "src-tauri"
+          $relative = [IO.Path]::GetRelativePath($cargoRoot, $targetDir)
+          echo "dir=$targetDir" >> $env:GITHUB_OUTPUT
+          echo "relative=$relative" >> $env:GITHUB_OUTPUT
+
       - name: Rust cache
         uses: swatinem/rust-cache@v2
         with:
-          workspaces: "./src-tauri -> target"
+          workspaces: "./src-tauri -> ${{ steps.short-target.outputs.relative || 'target' }}"
           key: ${{ inputs.platform }}-${{ inputs.target }}
 
       - name: install dependencies (ubuntu 24.04 x64)
@@ -307,14 +323,15 @@ jobs:
           fi
           echo "platform=${patched_platform}" >> $GITHUB_OUTPUT
 
-      # whisper-rs-sys cmake builds create paths that exceed Windows MAX_PATH
-      # (260 chars). Shorten the target dir to keep paths under the limit.
+      # Exported only here so that `cargo install trusted-signing-cli` above does
+      # not build into the directory that the Rust cache saves.
       - name: Shorten build path (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          SHORT_TARGET_DIR: ${{ steps.short-target.outputs.dir }}
         run: |
-          $drive = Split-Path -Qualifier $env:GITHUB_WORKSPACE
-          $targetDir = "$drive\t"
+          $targetDir = $env:SHORT_TARGET_DIR
           New-Item -ItemType Directory -Force -Path $targetDir | Out-Null
           echo "CARGO_TARGET_DIR=$targetDir" >> $env:GITHUB_ENV
 
