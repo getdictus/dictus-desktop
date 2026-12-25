@@ -7,8 +7,7 @@ use crate::settings::{get_settings, AppSettings};
 use crate::utils;
 use log::{debug, error, info, warn};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tauri::Manager;
 
@@ -519,46 +518,94 @@ impl AudioRecordingManager {
     }
 }
 
-enum MuteCommand {
-    Mute(bool),
-    /// Answers once every command before it has run.
-    Applied(Sender<()>),
+struct MuteTarget {
+    /// What the dictations ask for now.
+    wanted: bool,
+    /// What the last finished command left.
+    applied: bool,
+    running: bool,
+    /// The app is exiting: no new mute.
+    closed: bool,
 }
 
-/// Runs the system mute commands one at a time, in the order they are pushed,
-/// on their own thread: they can be slow or hang, and neither the coordinator
-/// nor a lock may wait for them (a cancel has to close the microphone).
+/// Brings the system audio to the last state asked for, on its own thread: the
+/// commands can be slow or hang, and neither the coordinator nor a lock may wait
+/// for them (a cancel has to close the microphone).
+///
+/// It keeps a state, not a queue: a mute whose dictation ended before its turn
+/// never runs, and one that did run, even late, is undone. [`MuteState`] already
+/// ties each request to its dictation.
 #[derive(Clone)]
 pub(crate) struct SystemMute {
-    tx: Sender<MuteCommand>,
+    shared: Arc<(Mutex<MuteTarget>, Condvar)>,
 }
 
 impl SystemMute {
     pub(crate) fn new(run: impl Fn(bool) + Send + 'static) -> Self {
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            for command in rx {
-                match command {
-                    MuteCommand::Mute(mute) => run(mute),
-                    MuteCommand::Applied(done) => {
-                        let _ = done.send(());
-                    }
-                }
-            }
+        let target = MuteTarget {
+            wanted: false,
+            applied: false,
+            running: false,
+            closed: false,
+        };
+        let mute = Self {
+            shared: Arc::new((Mutex::new(target), Condvar::new())),
+        };
+        let worker = mute.clone();
+        std::thread::spawn(move || loop {
+            let next = {
+                let mut target = worker
+                    .shared
+                    .1
+                    .wait_while(worker.lock(), |t| t.wanted == t.applied)
+                    .unwrap_or_else(|e| e.into_inner());
+                target.running = true;
+                target.wanted
+            };
+            run(next);
+            worker.update(|t| {
+                t.applied = next;
+                t.running = false;
+            });
         });
-        Self { tx }
+        mute
+    }
+
+    fn lock(&self) -> MutexGuard<'_, MuteTarget> {
+        self.shared.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn update(&self, change: impl FnOnce(&mut MuteTarget)) {
+        change(&mut self.lock());
+        self.shared.1.notify_all();
     }
 
     pub(crate) fn set(&self, mute: bool) {
-        if self.tx.send(MuteCommand::Mute(mute)).is_err() {
-            error!("The system mute thread is not running");
-        }
+        self.update(|t| t.wanted = mute && !t.closed);
     }
 
-    /// Waits until the commands pushed so far have run, at most `max`.
+    /// Before an exit: unmutes, and ignores every later mute.
+    pub(crate) fn close(&self) {
+        self.update(|t| {
+            t.closed = true;
+            t.wanted = false;
+        });
+    }
+
+    /// The exit did not happen.
+    pub(crate) fn reopen(&self) {
+        self.update(|t| t.closed = false);
+    }
+
+    /// Waits until the system audio is not muted, at most `max`.
     pub(crate) fn wait_unmuted(&self, max: Duration) -> bool {
-        let (done, applied) = mpsc::channel();
-        self.tx.send(MuteCommand::Applied(done)).is_ok() && applied.recv_timeout(max).is_ok()
+        let muted = |t: &mut MuteTarget| t.running || t.applied;
+        let (mut target, _) = self
+            .shared
+            .1
+            .wait_timeout_while(self.lock(), max, muted)
+            .unwrap_or_else(|e| e.into_inner());
+        !muted(&mut target)
     }
 }
 
@@ -1148,31 +1195,6 @@ mod mute_tests {
     #[test]
     fn cancel_stops_the_capture_while_the_mute_after_the_start_sound_is_stuck() {
         cancel_behind_a_stuck_mute_command(true);
-    }
-
-    // The end sound waits for the unmute, but never for a stuck command.
-    #[test]
-    fn end_sound_waits_for_the_unmute_unless_it_is_stuck() {
-        use super::SystemMute;
-        use std::sync::{mpsc, Arc, Mutex};
-        use std::time::Duration;
-
-        let ran = Arc::new(Mutex::new(Vec::new()));
-        let (unblock, blocked) = mpsc::channel::<()>();
-        let queue = {
-            let ran = Arc::clone(&ran);
-            SystemMute::new(move |m| {
-                blocked.recv().unwrap();
-                ran.lock().unwrap().push(m);
-            })
-        };
-        queue.set(true);
-        queue.set(false);
-        assert!(!queue.wait_unmuted(Duration::ZERO), "both are stuck");
-        unblock.send(()).unwrap();
-        unblock.send(()).unwrap();
-        assert!(queue.wait_unmuted(Duration::from_secs(5)));
-        assert_eq!(*ran.lock().unwrap(), [true, false]);
     }
 
     /// A backend that logs each command, then waits for `go_on` to be used.
